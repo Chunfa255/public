@@ -1,0 +1,125 @@
+{
+  "schema_version": "stat-analysis-decision-matrix/v1",
+  "purpose": "Principled selection of statistical tests, effect sizes, confidence intervals, visualizations, and interpretation guardrails.",
+  "assumption_rules": {
+    "normality": {
+      "n_lt_3": "Cannot assess normality; report insufficient sample size and do not run parametric inference.",
+      "n_3_to_300": "Use Shapiro-Wilk (alpha=0.05) together with skewness/kurtosis and Q-Q inspection.",
+      "n_gt_300": "Shapiro-Wilk becomes oversensitive to trivial departures; combine Shapiro-Wilk with |skewness| < 1.0, |excess_kurtosis| < 2.0, and Q-Q plot, and always cross-check parametric vs nonparametric.",
+      "n_gt_5000": "Use D'Agostino-Pearson + deterministic 5000-row Shapiro subsample (seed=42) + skewness/kurtosis."
+    },
+    "homogeneity_of_variance": {
+      "primary": "Brown-Forsythe (Levene test centered at median, alpha=0.05) because it is robust to non-normality.",
+      "secondary": "Bartlett test only when normality holds.",
+      "zero_variance_guard": "If any group has std == 0, flag zero_variance_group; avoid NaN division in parametric pooled-variance tests and report nonparametric/exact limits honestly."
+    },
+    "contingency_expected_counts": {
+      "rule": "Use Pearson chi-square only when all expected counts >= 1 and >= 80% of cells have expected count >= 5 (all >= 5 for 2x2). Otherwise use Fisher's exact test (2x2) or flag sparse contingency table."
+    }
+  },
+  "test_selection": {
+    "two_independent_groups": {
+      "normal_and_equal_var": {
+        "primary_test": "Student's t-test (with Welch's t cross-check)",
+        "robustness_check": "Mann-Whitney U",
+        "effect_sizes": ["mean_diff", "hedges_g"],
+        "ci_methods": ["analytical_t_ci", "hedges_g_ci", "bootstrap_ci"]
+      },
+      "normal_and_unequal_var": {
+        "primary_test": "Welch's t-test (Welch-Satterthwaite df)",
+        "robustness_check": "Mann-Whitney U",
+        "effect_sizes": ["mean_diff", "hedges_g_unpooled"],
+        "ci_methods": ["welch_ci", "bootstrap_ci"]
+      },
+      "non_normal_or_small_skewed": {
+        "primary_test": "Mann-Whitney U (two-sided)",
+        "robustness_check": "Welch's t-test",
+        "effect_sizes": ["rank_biserial_r", "cliffs_delta", "hodges_lehmann_shift"],
+        "ci_methods": ["bootstrap_percentile_ci_seed42"]
+      }
+    },
+    "two_paired_groups": {
+      "normal_differences": {
+        "primary_test": "Paired t-test",
+        "robustness_check": "Wilcoxon signed-rank",
+        "effect_sizes": ["mean_diff", "hedges_gz"],
+        "ci_methods": ["paired_t_ci", "bootstrap_ci"]
+      },
+      "non_normal_differences": {
+        "primary_test": "Wilcoxon signed-rank test",
+        "robustness_check": "Paired t-test",
+        "effect_sizes": ["matched_rank_biserial_r", "hodges_lehmann_pseudomedian"],
+        "ci_methods": ["bootstrap_percentile_ci_seed42"]
+      }
+    },
+    "k_ge_3_independent_groups": {
+      "normal_and_equal_var": {
+        "primary_test": "One-way ANOVA",
+        "post_hoc": "Tukey HSD (plus Holm-adjusted pairwise)",
+        "effect_sizes": ["omega_squared", "eta_squared"],
+        "robustness_check": "Kruskal-Wallis H"
+      },
+      "normal_and_unequal_var": {
+        "primary_test": "Welch's ANOVA",
+        "post_hoc": "Games-Howell (unequal variance pairwise)",
+        "effect_sizes": ["omega_squared", "eta_squared"],
+        "robustness_check": "Kruskal-Wallis H"
+      },
+      "non_normal": {
+        "primary_test": "Kruskal-Wallis H",
+        "post_hoc": "Pairwise Mann-Whitney/Dunn with Holm-Bonferroni & BH-FDR",
+        "effect_sizes": ["epsilon_squared"],
+        "robustness_check": "Welch's ANOVA"
+      }
+    },
+    "correlation": {
+      "bivariate_normal_linear": {
+        "primary_test": "Pearson r",
+        "robustness_check": "Spearman rho & Kendall tau-b",
+        "effect_sizes": ["pearson_r", "r_squared"],
+        "ci_methods": ["fisher_z_ci"]
+      },
+      "non_normal_or_monotonic_or_outliers": {
+        "primary_test": "Spearman rho",
+        "robustness_check": "Pearson r & Kendall tau-b",
+        "effect_sizes": ["spearman_rho", "kendall_tau_b"],
+        "ci_methods": ["bootstrap_percentile_ci_seed42"]
+      }
+    },
+    "regression": {
+      "continuous_outcome": {
+        "primary_test": "OLS linear regression (switch SE to HC3 if Breusch-Pagan p < 0.05)",
+        "diagnostics": ["residual_shapiro", "breusch_pagan_heteroscedasticity", "vif_multicollinearity", "cooks_distance_4_over_n"],
+        "effect_sizes": ["r_squared", "adj_r_squared", "standardized_beta"]
+      }
+    },
+    "categorical_contingency": {
+      "expected_ge_5": {
+        "primary_test": "Pearson chi-square test of independence",
+        "effect_sizes": ["cramers_v", "cramers_v_bias_corrected", "odds_ratio_if_2x2"]
+      },
+      "small_expected_2x2": {
+        "primary_test": "Fisher's exact test",
+        "effect_sizes": ["odds_ratio", "risk_difference", "cramers_v"]
+      }
+    }
+  },
+  "multiple_comparison_policy": {
+    "family_wise_error": "Holm-Bonferroni (preferred over plain Bonferroni: uniformly more powerful while controlling FWER)",
+    "false_discovery_rate": "Benjamini-Hochberg (BH-FDR) for exploratory/multi-endpoint families",
+    "reporting_requirement": "Always report both p_raw and p_adj alongside the family size m."
+  },
+  "chart_selection": {
+    "group_comparison": "Box plot + jittered individual points + mean +/- 95% CI marker, showing n per group and physical units.",
+    "distribution_diagnostics": "Histogram + KDE side-by-side with normal Q-Q plot.",
+    "correlation_or_regression": "Scatter plot with OLS line + 95% CI band (and residual plot if regression).",
+    "effect_sizes": "Horizontal forest plot of standardized or raw effect estimates with 95% CI bars and zero-effect line."
+  },
+  "interpretation_guardrails": [
+    "Never equate p < 0.05 with 'proves efficacy' or 'large practical effect'; always separate statistical significance from practical magnitude using effect sizes and CIs.",
+    "Never interpret p >= 0.05 as 'proves no difference/equivalence'; state 'no statistically significant evidence of a difference under the current sample size and power'.",
+    "Never interpret a 95% CI as the range containing 95% of individual observations; it quantifies precision of the population parameter estimate.",
+    "Never silently coerce missing values to 0 or delete outliers/duplicates without recording counts, rules, and sensitivity analysis.",
+    "Explicitly report missing unit definitions, database type mismatches, zero variance, small n, and non-applicable scope (not experiment design, sample size calculation, or manuscript writing)."
+  ]
+}

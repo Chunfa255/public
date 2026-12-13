@@ -26,6 +26,7 @@
 | 赛题 ID (`Challenge Slug`) | 赛题名称 | Skill 名称 | 目录链接 | 核心文档 |
 |---|---|---|---|---|
 | `challenge-a0e888fa` | 科研数据清洗与处理 | `scientific-data-cleaning` | [`./challenge-a0e888fa`](./challenge-a0e888fa) | [SKILL.md](./challenge-a0e888fa/SKILL.md) · [SUBMISSION.md](./challenge-a0e888fa/SUBMISSION.md) |
+| `challenge-c0e1e220` | 统计分析与结果解读 | `sci-stat-analysis-interpreter` | [`./challenge-c0e1e220`](./challenge-c0e1e220) | [SKILL.md](./challenge-c0e1e220/SKILL.md) · [SUBMISSION.md](./challenge-c0e1e220/SUBMISSION.md) |
 | `ppt-c7b80f0d` | 论文转学术 PPT | `paper-to-academic-ppt` | [`./ppt-c7b80f0d`](./ppt-c7b80f0d) | [SKILL.md](./ppt-c7b80f0d/SKILL.md) · [SUBMISSION.md](./ppt-c7b80f0d/SUBMISSION.md) |
 
 ---
