@@ -1,0 +1,124 @@
+{
+  "schema_version": "g04-sci-figure-text-bilingual/v1",
+  "core_principles": [
+    "Preserve all scientific meaning and qualifiers; never shorten a label by dropping qualifiers, units, symbols, or statistical thresholds unless explicitly instructed to delete them.",
+    "Strictly follow the target language version declared in /input/task.md and /input/capability_scope.json (en, zh, or bilingual). Never translate English labels into Chinese merely because task.md is written in Chinese.",
+    "When /input/terms.json is present, treat it as the single source of truth for every terminology mapping; do not invent alternative translations or alter preserved acronyms/symbols.",
+    "Preserve every non-target graphical element: layout geometry, color palette, arrows, connectors, icons, axes, legends, and untouched text labels.",
+    "Always generate the actual edited figure via the image-generation/editing tool declared in environment/resources.yaml, inspect the output visually (side-by-side diff + zoomed crops), and iterate at most 1-2 targeted rounds before finalizing."
+  ],
+  "scenario_playbooks": {
+    "surgical_typo_or_acronym_fix": {
+      "typical_cases": ["Single or few typo/acronym corrections such as MAPs -> MMPs"],
+      "prompt_directives": [
+        "State explicitly: Perform a minimal, surgical text-only edit on the provided reference figure.",
+        "Spell out confusable acronyms character-by-character (e.g., 'M-M-P-s', exact capitalization) and specify exact location/object context.",
+        "Explicitly forbid changing image dimensions, canvas ratio, background, colors, arrows, icons, or any other text label.",
+        "Explicitly lock the original language of the figure (e.g., keep all labels strictly in English)."
+      ],
+      "qc_expectations": {
+        "expected_changed_area_pct_max": 12.0,
+        "primary_risks": ["Adjacent letter misspellings", "Collateral redrawing of nearby arrows or untouched labels", "Unintended language switch"]
+      }
+    },
+    "terminology_translation_or_bilingual": {
+      "typical_cases": ["Flowchart/diagram conversion to Chinese or EN-ZH bilingual layout using terms.json"],
+      "prompt_directives": [
+        "Include a complete numbered 1-to-1 replacement table copied verbatim from terms.json and task.md—never summarize or omit entries.",
+        "For bilingual labels, specify consistent stacking order (e.g., Chinese on line 1, English on line 2 or as specified in task.md/font_rules.json) and clear visual hierarchy (weight/size ratio).",
+        "Specify clean CJK + Latin font pairing matching font_rules.json (e.g., clean sans-serif Chinese such as Noto Sans CJK / Source Han Sans paired with Arial/Helvetica for Latin/numbers).",
+        "Instruct balanced line wrapping inside existing boxes with adequate padding; enlarge box height slightly only if necessary while preserving arrow connections and overall topology."
+      ],
+      "qc_expectations": {
+        "expected_changed_area_pct_max": 55.0,
+        "primary_risks": ["Missing/untranslated small labels", "Garbled Chinese strokes", "Box overflow or arrow occlusion", "Inconsistent translation deviating from terms.json"]
+      }
+    },
+    "formula_and_symbol_correction": {
+      "typical_cases": ["Multi-spot text + mathematical/chemical/physical formula, Greek letter, subscript/superscript, or unit fixes"],
+      "prompt_directives": [
+        "Specify every formula/symbol both in rendered Unicode and plain structural description (e.g., subscript '2', superscript '-1', Greek lowercase 'α', minus sign '−', non-breaking space before unit 'μm').",
+        "List each edit spot with explicit location coordinates/region (e.g., left panel, middle arrow, bottom box) and exact BEFORE -> AFTER pair.",
+        "Require crisp typographic rendering of subscripts, superscripts, fraction bars, arrows, and mathematical operators with matching baseline alignment."
+      ],
+      "qc_expectations": {
+        "expected_changed_area_pct_max": 20.0,
+        "primary_risks": ["Dropped subscripts/superscripts", "Greek symbol corruption", "Incorrect operators or units", "Misaligned formula baselines"]
+      }
+    },
+    "long_title_reflow_and_element_deletion": {
+      "typical_cases": ["Replacing short title with long scientific title without dropping qualifiers + cleanly deleting specific threshold/annotation text"],
+      "prompt_directives": [
+        "Provide an explicit balanced multi-line wrap plan for the long title that splits at natural semantic boundaries (never splitting a chemical formula, compound term, or number+unit).",
+        "Preserve every scientific qualifier verbatim; adjust font size moderately within font_rules.json bounds and balance top margin whitespace so the title never collides with diagram elements.",
+        "For text deletion (e.g., removing a threshold label), instruct seamless background inpainting/restoration matching the exact local fill color and preserving all adjacent lines/arrows/borders with zero ghost text."
+      ],
+      "qc_expectations": {
+        "expected_changed_area_pct_max": 25.0,
+        "primary_risks": ["Truncated qualifiers in long title", "Awkward orphan words or top-edge clipping", "Residual ghost text or broken arrow lines at deleted threshold location"]
+      }
+    }
+  },
+  "wrapping_and_typography_heuristics": {
+    "cjk_char_width_ratio": 1.85,
+    "latin_char_width_ratio": 1.0,
+    "max_lines_per_box_recommended": 3,
+    "max_lines_for_figure_title_recommended": 2,
+    "never_break_patterns": [
+      "number + unit (e.g., 10 μm, 5 mg/mL, 37 °C)",
+      "chemical formula or acronym (e.g., CO2, MMPs, TNF-α, pH)",
+      "comparison operator + value (e.g., p < 0.05, R2 = 0.98)"
+    ],
+    "bilingual_layout_defaults": {
+      "short_label": "Single line or two compact lines: Chinese / English with subtle font-size hierarchy (Latin 85%-95% of CJK height or per font_rules.json)",
+      "box_label": "Two-tier vertical stack inside box, centered or matching original alignment, minimum 6-10% inner padding"
+    }
+  },
+  "labels_check_standard_schema": {
+    "required_top_keys": [
+      "case_id",
+      "target_language",
+      "language_policy_verified",
+      "summary",
+      "items",
+      "preserved_elements_check"
+    ],
+    "item_fields": [
+      "label_id",
+      "operation",
+      "location",
+      "source_text",
+      "expected_text",
+      "observed_text",
+      "language_expected",
+      "language_match",
+      "spelling_and_symbols_match",
+      "layout_legible",
+      "non_target_untouched",
+      "status",
+      "verification_method",
+      "notes"
+    ],
+    "allowed_operations": [
+      "replace",
+      "translate",
+      "bilingual",
+      "format_symbol",
+      "reflow_long_title",
+      "delete",
+      "preserve"
+    ],
+    "allowed_statuses": [
+      "pass",
+      "warning",
+      "fail",
+      "unverified"
+    ]
+  },
+  "budget_and_iteration_policy": {
+    "max_image_generation_rounds": 3,
+    "recommended_rounds": 2,
+    "early_draft_rule": "Write a valid figure.png, labels_check.json, and result.json after round 1 QC passes or before step 45 so timeout never leaves empty outputs.",
+    "no_fabrication_rule": "Never mark a label as visually verified unless you inspected the rendered image (via vision/VLM, crop preview, or OCR). Record any remaining limitation honestly in uncertainty."
+  }
+}
