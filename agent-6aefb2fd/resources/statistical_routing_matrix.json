@@ -1,0 +1,71 @@
+{
+  "schema_version": "1.0",
+  "purpose": "Reference routing table for scientific statistical test selection, assumption checks, multiple-comparison adjustment, and matched effect sizes + 95% confidence intervals.",
+  "assumption_checks": {
+    "normality": {
+      "n_3_to_5000": "Shapiro-Wilk test (alpha = 0.05)",
+      "n_gt_5000": "D'Agostino-Pearson omnibus test (alpha = 0.05)",
+      "n_lt_3": "Cannot test normality; default to non-parametric or descriptive reporting with explicit sample-size limitation"
+    },
+    "homogeneity_of_variance": {
+      "method": "Levene test centered at median (Brown-Forsythe, alpha = 0.05)",
+      "rationale": "More robust than mean-centered Levene or Bartlett under mild skewness"
+    },
+    "guardrails": [
+      "Zero variance in any group invalidates pooled parametric variance; flag explicitly and report descriptive/non-parametric bounds.",
+      "Never coerce missing or censored (<LOD/ND) values to 0 before statistical testing.",
+      "Distinguish statistical significance (p-value) from practical magnitude (effect size + 95% CI in physical units)."
+    ]
+  },
+  "routing_matrix": [
+    {
+      "design": "Two independent groups (k = 2)",
+      "condition": "Both groups pass normality (p >= 0.05) and have non-zero variance",
+      "primary_test": "Welch's t-test (unequal-variance default)",
+      "sensitivity_test": "Mann-Whitney U test",
+      "effect_sizes": ["Hedges' g (95% CI)", "Mean difference (95% CI)", "Cliff's delta"],
+      "chart_recommendation": "Box + jittered observation strip + Mean ± 95% CI overlay"
+    },
+    {
+      "design": "Two independent groups (k = 2)",
+      "condition": "Normality rejected (p < 0.05) or small/skewed/zero-variance sample",
+      "primary_test": "Mann-Whitney U test (two-sided)",
+      "sensitivity_test": "Welch's t-test",
+      "effect_sizes": ["Cliff's delta", "Median difference (bootstrap 95% CI)", "Hedges' g"],
+      "chart_recommendation": "Box + jittered observation strip with explicit median & IQR"
+    },
+    {
+      "design": "Three or more independent groups (k >= 3)",
+      "condition": "All groups normal & Levene equal variance (p >= 0.05)",
+      "primary_test": "One-way ANOVA",
+      "posthoc": "Pairwise Welch t-tests with Holm-Bonferroni & Benjamini-Hochberg FDR adjustment",
+      "effect_sizes": ["eta-squared", "omega-squared", "Pairwise Hedges' g"]
+    },
+    {
+      "design": "Three or more independent groups (k >= 3)",
+      "condition": "All groups normal & Levene unequal variance (p < 0.05)",
+      "primary_test": "Alexander-Govern heteroscedastic ANOVA",
+      "posthoc": "Pairwise Welch t-tests with Holm-Bonferroni & BH-FDR adjustment",
+      "effect_sizes": ["eta-squared", "omega-squared", "Pairwise Hedges' g"]
+    },
+    {
+      "design": "Three or more independent groups (k >= 3)",
+      "condition": "Normality rejected in any group or degenerate variance",
+      "primary_test": "Kruskal-Wallis H test",
+      "posthoc": "Pairwise Mann-Whitney U with Holm-Bonferroni & BH-FDR adjustment",
+      "effect_sizes": ["epsilon-squared", "Pairwise Cliff's delta"]
+    },
+    {
+      "design": "Continuous association (bivariate / multivariate)",
+      "condition": "Linearity + approximate bivariate normality vs monotonic/skewed",
+      "primary_test": "Report both Pearson r (Fisher-z 95% CI) and Spearman rho with Holm & BH-FDR adjustment",
+      "chart_recommendation": "Scatter plot with OLS trend + 95% CI band, or annotated Spearman correlation heatmap"
+    },
+    {
+      "design": "Continuous prediction / modeling",
+      "condition": "n > p + 2 continuous features",
+      "primary_test": "OLS multiple linear regression with t-tests, 95% CIs, R^2, adj-R^2, RMSE, MAE",
+      "mandatory_diagnostics": ["Residual Shapiro-Wilk normality", "Breusch-Pagan heteroscedasticity", "Predictor VIF multicollinearity"]
+    }
+  ]
+}
