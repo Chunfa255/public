@@ -21,6 +21,14 @@
 
 ---
 
+## 专项扩展赛题（Extended Playground Challenges）
+
+| 赛题 ID (`Challenge Slug`) | 赛题名称 | Skill 名称 | 目录链接 | 核心文档 |
+|---|---|---|---|---|
+| `challenge-a0e888fa` | 科研数据清洗与处理 | `scientific-data-cleaning` | [`./challenge-a0e888fa`](./challenge-a0e888fa) | [SKILL.md](./challenge-a0e888fa/SKILL.md) · [SUBMISSION.md](./challenge-a0e888fa/SUBMISSION.md) |
+
+---
+
 ## 目录结构约定
 
 每个子目录对应一道赛题的完整 Harbor Skill 提交包（`submission/`），均包含：

@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "Scientific Data Cleaning Rules Specification",
+  "description": "Declarative, auditable rules schema for published aggregate table cleaning. Population-level statistical imputation is explicitly disallowed.",
+  "type": "object",
+  "required": ["case_id", "primary_source", "output_path"],
+  "properties": {
+    "case_id": { "type": "string" },
+    "primary_source": { "type": "string", "description": "Path under /input/ or /app/work/snapshots/." },
+    "sheet_name": { "type": ["string", "null"] },
+    "encoding": { "type": ["string", "null"] },
+    "delimiter": { "type": ["string", "null"] },
+    "output_path": { "type": "string", "default": "/app/output/cleaned_table.csv" },
+    "column_renames": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "primary_keys": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "format_rules": {
+      "type": "object",
+      "properties": {
+        "normalize_unicode_nfkc": { "type": "boolean", "default": true },
+        "strip_invisible_chars": { "type": "boolean", "default": true },
+        "strip_thousand_sep": { "type": "boolean", "default": true },
+        "normalize_scientific": { "type": "boolean", "default": true },
+        "date_columns": { "type": "array", "items": { "type": "string" } },
+        "target_date_format": { "type": "string", "default": "%Y-%m-%d" }
+      }
+    },
+    "missing_semantics": {
+      "type": "object",
+      "properties": {
+        "token_map": {
+          "type": "object",
+          "description": "Map raw missing/censor tokens (case-insensitive) to semantic category: unmeasured | below_lod | not_applicable | missing_entry | invalid_token",
+          "additionalProperties": { "type": "string" }
+        },
+        "keep_raw_in_value": { "type": "boolean", "default": false },
+        "standardized_blank_for_missing": { "type": "string", "default": "" },
+        "emit_flag_column_suffix": { "type": "string", "default": "__qc_flag" },
+        "preserve_zero_literal": { "type": "boolean", "default": true }
+      }
+    },
+    "unit_conversions": {
+      "type": "object",
+      "description": "Per-column reversible unit normalization using Decimal arithmetic.",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["target_unit"],
+        "properties": {
+          "source_unit": { "type": ["string", "null"] },
+          "target_unit": { "type": "string" },
+          "factor": { "type": ["string", "number", "null"] },
+          "offset": { "type": ["string", "number"], "default": "0" },
+          "extract_inline_unit": { "type": "boolean", "default": true },
+          "inline_unit_factors": {
+            "type": "object",
+            "additionalProperties": { "type": ["string", "number"] }
+          },
+          "precision_digits": { "type": ["integer", "null"] },
+          "unit_column": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "qc_rules": {
+      "type": "object",
+      "description": "Per-metric QC physical/validity limits. Default action is flag_only so extreme true values are never silently lost.",
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "min": { "type": ["number", "null"] },
+          "max": { "type": ["number", "null"] },
+          "allow_zero": { "type": "boolean", "default": true },
+          "action": {
+            "type": "string",
+            "enum": ["flag_only", "nullify_with_audit", "cap_with_audit"],
+            "default": "flag_only"
+          },
+          "reason": { "type": "string" }
+        }
+      }
+    },
+    "duplicate_policy": {
+      "type": "object",
+      "properties": {
+        "key_columns": { "type": "array", "items": { "type": "string" } },
+        "normalize": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": ["strip", "lower", "collapse_spaces", "nfkc"]
+        },
+        "action": {
+          "type": "string",
+          "enum": ["deduplicate", "flag_only"],
+          "default": "deduplicate"
+        },
+        "tie_breaker": {
+          "type": "string",
+          "enum": ["keep_most_complete", "keep_first", "keep_latest_timestamp", "flag_conflict"],
+          "default": "keep_most_complete"
+        },
+        "timestamp_column": { "type": ["string", "null"] }
+      }
+    }
+  }
+}
