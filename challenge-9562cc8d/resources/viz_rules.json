@@ -1,0 +1,237 @@
+{
+  "version": "1.0.0",
+  "chart_selection_matrix": {
+    "distribution_single": {
+      "primary": "histogram_with_kde_and_rug",
+      "alternatives": ["ecdf_plot", "box_plus_strip"],
+      "avoid": [
+        {
+          "chart": "pie_chart",
+          "reason": "Continuous distributions cannot be faithfully represented by angles or areas."
+        },
+        {
+          "chart": "bar_mean_only",
+          "reason": "Hides skewness, multimodality, sample size, and outliers."
+        }
+      ]
+    },
+    "grouped_comparison": {
+      "primary": "box_plus_strip",
+      "alternatives": ["violin_plus_strip", "point_interval_with_raw", "ecdf_by_group"],
+      "avoid": [
+        {
+          "chart": "dynamite_bar_chart",
+          "reason": "Bar-with-error-bar hides underlying distribution shape, skew, and raw observations; avoid for continuous group comparisons."
+        },
+        {
+          "chart": "pie_chart",
+          "reason": "Human perception of angles and areas is much less accurate than aligned position along a common scale."
+        }
+      ]
+    },
+    "relationship": {
+      "primary": "scatter_with_fit_and_ci",
+      "alternatives": ["hexbin_or_2d_density_for_large_n", "residual_diagnostic_panel"],
+      "avoid": [
+        {
+          "chart": "connected_line_unsorted",
+          "reason": "Connecting unordered scatter points implies sequential continuity where none exists."
+        },
+        {
+          "chart": "dual_y_axis_unjustified",
+          "reason": "Arbitrary relative scaling of dual y-axes can fabricate or conceal visual correlations."
+        }
+      ]
+    },
+    "trend": {
+      "primary": "line_with_uncertainty_band",
+      "alternatives": ["faceted_small_multiples", "slope_chart_for_two_timepoints"],
+      "avoid": [
+        {
+          "chart": "grouped_bar_for_time_series",
+          "reason": "Clustered bars obscure rate-of-change and temporal continuity."
+        },
+        {
+          "chart": "stacked_area_many_series",
+          "reason": "Non-baseline stacked layers distort visual magnitude of intermediate series."
+        }
+      ]
+    },
+    "composition": {
+      "primary": "horizontal_ordered_bar",
+      "alternatives": ["stacked_bar_100pct_few_parts", "dot_plot_cleveland"],
+      "avoid": [
+        {
+          "chart": "pie_chart_unordered_or_many",
+          "reason": "Pie charts fail with >4 categories or close proportions; aligned bars/dots are far more accurate."
+        },
+        {
+          "chart": "3d_bar_or_pie",
+          "reason": "Perspective distortion makes visual magnitudes unfaithful to underlying values."
+        }
+      ]
+    },
+    "multivariate": {
+      "primary": "multi_panel_small_multiples_and_corr_heatmap",
+      "alternatives": ["annotated_correlation_heatmap", "pca_or_pairwise_scatter_matrix"],
+      "avoid": [
+        {
+          "chart": "overloaded_single_panel_many_hues",
+          "reason": "Packing >6 categories or >3 encoding channels into one panel causes severe visual clutter."
+        },
+        {
+          "chart": "rainbow_or_jet_colormap",
+          "reason": "Non-monotonic luminance in jet/rainbow introduces false boundaries and breaks in grayscale/colorblind viewing."
+        }
+      ]
+    }
+  },
+  "journal_presets": {
+    "nature_single": {
+      "label": "Nature / Science Single Column",
+      "width_mm": 85.0,
+      "width_in": 3.35,
+      "default_height_in": 2.65,
+      "min_font_pt": 7.0,
+      "title_font_pt": 8.5,
+      "label_font_pt": 7.5,
+      "tick_font_pt": 7.0,
+      "legend_font_pt": 6.8,
+      "line_width": 1.1,
+      "dpi": 300
+    },
+    "nature_1_5": {
+      "label": "Nature 1.5 Column",
+      "width_mm": 120.0,
+      "width_in": 4.72,
+      "default_height_in": 3.4,
+      "min_font_pt": 7.5,
+      "title_font_pt": 9.5,
+      "label_font_pt": 8.5,
+      "tick_font_pt": 7.5,
+      "legend_font_pt": 7.5,
+      "line_width": 1.25,
+      "dpi": 300
+    },
+    "nature_double": {
+      "label": "Nature / Science Double Column",
+      "width_mm": 175.0,
+      "width_in": 6.89,
+      "default_height_in": 4.3,
+      "min_font_pt": 8.0,
+      "title_font_pt": 10.5,
+      "label_font_pt": 9.0,
+      "tick_font_pt": 8.0,
+      "legend_font_pt": 8.0,
+      "line_width": 1.35,
+      "dpi": 300
+    },
+    "acs_single": {
+      "label": "ACS Single Column",
+      "width_mm": 82.5,
+      "width_in": 3.25,
+      "default_height_in": 2.6,
+      "min_font_pt": 7.0,
+      "title_font_pt": 8.5,
+      "label_font_pt": 7.5,
+      "tick_font_pt": 7.0,
+      "legend_font_pt": 6.8,
+      "line_width": 1.1,
+      "dpi": 300
+    },
+    "acs_double": {
+      "label": "ACS Double Column",
+      "width_mm": 178.0,
+      "width_in": 7.0,
+      "default_height_in": 4.4,
+      "min_font_pt": 8.0,
+      "title_font_pt": 10.5,
+      "label_font_pt": 9.0,
+      "tick_font_pt": 8.0,
+      "legend_font_pt": 8.0,
+      "line_width": 1.35,
+      "dpi": 300
+    },
+    "ieee_single": {
+      "label": "IEEE Single Column",
+      "width_mm": 88.9,
+      "width_in": 3.5,
+      "default_height_in": 2.7,
+      "min_font_pt": 7.5,
+      "title_font_pt": 9.0,
+      "label_font_pt": 8.0,
+      "tick_font_pt": 7.5,
+      "legend_font_pt": 7.0,
+      "line_width": 1.15,
+      "dpi": 300
+    },
+    "report_wide": {
+      "label": "Technical Report Wide",
+      "width_mm": 160.0,
+      "width_in": 6.3,
+      "default_height_in": 4.2,
+      "min_font_pt": 8.5,
+      "title_font_pt": 11.0,
+      "label_font_pt": 9.5,
+      "tick_font_pt": 8.5,
+      "legend_font_pt": 8.5,
+      "line_width": 1.4,
+      "dpi": 300
+    }
+  },
+  "palettes": {
+    "okabe_ito": [
+      "#0072B2",
+      "#E69F00",
+      "#009E73",
+      "#D55E00",
+      "#CC79A7",
+      "#56B4E9",
+      "#332288",
+      "#000000"
+    ],
+    "tol_bright": [
+      "#4477AA",
+      "#EE6677",
+      "#228833",
+      "#CCBB44",
+      "#66CCEE",
+      "#AA3377",
+      "#666666"
+    ],
+    "sequential_cmaps": ["cividis", "viridis", "magma", "inferno"],
+    "diverging_cmaps": ["PuOr", "RdBu_r", "BrBG"],
+    "forbidden_cmaps": ["jet", "rainbow", "hsv", "gist_rainbow", "nipy_spectral"],
+    "markers": ["o", "s", "^", "D", "v", "P", "X", "*"],
+    "linestyles": ["-", "--", "-.", ":", "-", "--", "-.", ":"]
+  },
+  "missing_sentinels": {
+    "text_tokens": ["", "na", "n/a", "nan", "null", "none", "missing", "unknown", "?", "-"],
+    "lod_tokens": ["nd", "n.d.", "<lod", "<loq", "bdl", "blq", "below_lod", "below_detection"],
+    "numeric_sentinels": [-999, -9999, -999.0, -9999.0, 9999, 99999, 9999.0]
+  },
+  "cjk_font_candidates": [
+    "Noto Sans CJK SC",
+    "Noto Sans CJK JP",
+    "Noto Sans SC",
+    "Source Han Sans SC",
+    "Source Han Sans CN",
+    "WenQuanYi Micro Hei",
+    "WenQuanYi Zen Hei",
+    "Microsoft YaHei",
+    "SimHei",
+    "PingFang SC",
+    "Hiragino Sans GB",
+    "Droid Sans Fallback",
+    "AR PL UMing CN"
+  ],
+  "anti_pattern_checklist": [
+    "Never silently impute missing values or <LOD entries as 0.",
+    "Never truncate bar chart baselines away from zero; use dot/point-interval plots when small relative differences matter.",
+    "Always specify exact error bar meaning (SD, SEM, 95% CI, or IQR) in both legend/annotation and caption.",
+    "Always report sample size n (per group and total) and excluded/missing counts.",
+    "Always include physical units in axis labels and verify scale type (linear vs log).",
+    "Use colorblind-safe palettes paired with redundant markers, linestyles, or direct labels so grayscale printing remains unambiguous.",
+    "Embed TrueType fonts (pdf.fonttype=42, ps.fonttype=42, svg.fonttype='none') and export both >=300 DPI PNG and vector PDF/SVG."
+  ]
+}

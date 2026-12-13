@@ -1,0 +1,85 @@
+{
+  "description": "Reference output contract and figure manifest schema for sci-data-viz. Always preserve and satisfy every case-specific key declared in /input/case.json's output_contract.",
+  "result_json_envelope": {
+    "case_id": "string matching /input/case.json",
+    "status": "completed | partial | unanswerable | failed",
+    "summary": "concise factual overview of produced figures, key quantitative findings, and visual verification outcome",
+    "figures": [
+      {
+        "figure_id": "fig1",
+        "title": "Descriptive scientific title",
+        "chart_type": "box_plus_strip | scatter_with_fit_and_ci | line_with_uncertainty_band | multi_panel | ...",
+        "png_path": "/app/output/fig1.png",
+        "vector_paths": ["/app/output/fig1.pdf", "/app/output/fig1.svg"],
+        "script_path": "/app/output/plot_fig1.py",
+        "manifest_path": "/app/output/fig1_manifest.json",
+        "caption": "Standalone publication-ready figure caption stating variables, units, n, summary & error-bar definition, statistical test/p-value/effect size, and exclusions."
+      }
+    ],
+    "sources": [
+      {
+        "source_path": "/input/...",
+        "table_or_sheet": "table_name or csv filename",
+        "query_or_filter": "exact SQL query or pandas filter rule",
+        "rows_raw": 0,
+        "rows_plotted": 0
+      }
+    ],
+    "change_records": [
+      {
+        "action": "sentinel_to_nan | deduplication | unit_normalization | outlier_flagged | visual_refinement",
+        "target": "column or figure_id",
+        "details": "exact rule and affected row/element count"
+      }
+    ],
+    "uncertainty": [
+      {
+        "target": "field, group, font, or statistical assumption",
+        "reason": "missing_data | small_sample | non_normal_distribution | cjk_font_fallback | unit_unspecified_in_source | ...",
+        "details": "exact observation and scope",
+        "human_handoff": "what a human reviewer should verify if applicable"
+      }
+    ]
+  },
+  "figure_manifest_schema": {
+    "figure_id": "string",
+    "script_path": "string",
+    "source_files": ["list of source file paths"],
+    "sql_queries": ["optional list of SQL queries executed"],
+    "chart_type": "string",
+    "rejected_charts": [{"chart": "string", "reason": "string"}],
+    "journal_preset": "nature_single | nature_1_5 | nature_double | acs_single | acs_double | ieee_single | report_wide",
+    "palette": ["#hex..."],
+    "colormap": "optional colormap name",
+    "redundant_encoding": "markers | linestyles | direct_labels | facets | none",
+    "axes": [
+      {
+        "panel": "a",
+        "x_label": "string",
+        "x_unit": "string or dimensionless",
+        "x_scale": "linear | log",
+        "y_label": "string",
+        "y_unit": "string or dimensionless",
+        "y_scale": "linear | log"
+      }
+    ],
+    "error_bar_definition": "95% CI | SD | SEM | IQR | none",
+    "sample_sizes": {"total_raw": 0, "total_plotted": 0, "excluded": 0, "by_group": {}},
+    "plotted_statistics": {},
+    "cleaning_rules": [],
+    "caption": "standalone caption string",
+    "exports": {
+      "png": {"path": "string", "dpi": 300, "width_px": 0, "height_px": 0, "sha256": "string"},
+      "pdf": {"path": "string", "sha256": "string"},
+      "svg": {"path": "string", "sha256": "string"}
+    },
+    "environment": {
+      "python": "string",
+      "matplotlib": "string",
+      "numpy": "string",
+      "pandas": "string",
+      "scipy": "string",
+      "font_family": ["string"]
+    }
+  }
+}
