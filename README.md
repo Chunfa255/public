@@ -21,6 +21,14 @@
 
 ---
 
+## 第二期赛题（科研绘图与学术 PPT）
+
+| 赛题编号 | 赛题 ID (`Challenge Slug`) | 赛题名称 | Skill 名称 | 目录链接 | 核心文档 |
+|:---:|---|---|---|---|---|
+| S06 | `challenge-aa714625` | 科研绘图·规范导出与文件检查 | `sci-artwork-export-preflight` | [`./challenge-aa714625`](./challenge-aa714625) | [SKILL.md](./challenge-aa714625/SKILL.md) · [SUBMISSION.md](./challenge-aa714625/SUBMISSION.md) · [README.md](./challenge-aa714625/README.md) |
+
+---
+
 ## 专项扩展赛题（Extended Playground Challenges）
 
 | 赛题 ID (`Challenge Slug`) | 赛题名称 | Skill 名称 | 目录链接 | 核心文档 |
