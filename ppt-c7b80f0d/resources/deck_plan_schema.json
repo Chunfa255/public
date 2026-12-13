@@ -1,0 +1,67 @@
+{
+  "schema_name": "academic_deck_plan/v1",
+  "description": "Declarative slide-deck specification consumed by scripts/build_deck.py in create or edit/adapt mode.",
+  "root_fields": {
+    "mode": "create | edit | adapt",
+    "keep_existing_slides": "boolean (default false in create mode so template sample slides are cleared while master/layouts stay intact)",
+    "slides": [
+      {
+        "role": "title | section | content | two_content | figure_focus | table_focus | summary",
+        "layout_index": "optional integer index from case_brief.json pptx_inspections.layouts",
+        "layout_name": "optional exact layout name from template",
+        "title": "Claim-driven slide title (<= 65 chars preferred; states takeaway, not generic section label)",
+        "subtitle": "Optional subtitle/authors/venue (cover or section slides)",
+        "bullets": [
+          "Short phrase bullet string (<= 18 words / <= 35 CJK chars)",
+          {
+            "lead": "Bold lead phrase",
+            "text": "Concise evidence-backed phrase with exact number and unit",
+            "level": 0
+          }
+        ],
+        "right_bullets": "Optional second column bullets for two-column comparison slides",
+        "figure": {
+          "figure_id": "Verified ID from paper_index.json (e.g., 'Fig. 2')",
+          "image_path": "Optional explicit path to extracted crop PNG or input figure file",
+          "caption": "Verified caption with figure number, experimental condition, and units; explicitly mark [Schematic] vs [Experimental Data]",
+          "visual_kind": "experimental_data_plot | schematic_or_diagram | mixed_schematic_and_data"
+        },
+        "table": {
+          "headers": ["Method", "Metric A (unit)", "Metric B (unit)"],
+          "rows": [["Baseline", "81.2%", "14.5 ms"], ["Proposed", "89.6%", "9.2 ms"]],
+          "caption": "Table 1 (p.5): exact condition and unit note"
+        },
+        "takeaway": "Optional one-line bottom takeaway with explicit source anchor (e.g., 'Source: Fig. 2, Table 1 [p05_b012]')",
+        "footer": "Optional slide footer override only if template footer placeholder is empty and task permits",
+        "speaker_notes": {
+          "transition": "How this slide connects logically from the previous slide",
+          "emphasis": "Key spoken takeaway without reading slide bullets verbatim",
+          "conditions_or_limitations": "Boundary conditions, assumptions, sample size, or caveats",
+          "qa_backup": "Specific paper section/table/page numbers ready for audience Q&A",
+          "timing": "Target speaking time (e.g., '60s')"
+        },
+        "sources": [
+          {
+            "block_id": "p05_b012",
+            "page": 5,
+            "section": "3.2 Main Results",
+            "ref": "Fig. 2 / Table 1",
+            "quote": "Short verbatim anchor from paper"
+          }
+        ]
+      }
+    ],
+    "update_slides": [
+      {
+        "slide_number": 3,
+        "title": "Revised claim title",
+        "bullets": ["Updated bullet 1", "Updated bullet 2"],
+        "speaker_notes": {"emphasis": "Updated talking point"},
+        "reason": "Why this slide was revised",
+        "sources": [{"block_id": "p04_b007", "page": 4}]
+      }
+    ],
+    "delete_slides": [5],
+    "append_slides": []
+  }
+}

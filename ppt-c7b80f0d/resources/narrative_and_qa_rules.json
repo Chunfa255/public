@@ -1,0 +1,48 @@
+{
+  "narrative_blueprints": {
+    "short_talk_5_to_8_slides": [
+      {"slot": 1, "role": "title", "goal": "Paper title, authors/affiliation, core one-sentence contribution"},
+      {"slot": 2, "role": "content", "goal": "Problem statement, real bottleneck, and research gap"},
+      {"slot": 3, "role": "figure_focus", "goal": "Core method/mechanism (clearly label schematic vs experimental)"},
+      {"slot": 4, "role": "figure_focus", "goal": "Primary quantitative evidence (main figure or key result)"},
+      {"slot": 5, "role": "table_focus", "goal": "Ablation / baseline comparison with exact numbers and units"},
+      {"slot": 6, "role": "summary", "goal": "Key conclusions, explicit limitations/boundary conditions, and takeaway"}
+    ],
+    "standard_talk_9_to_14_slides": [
+      {"slot": 1, "role": "title", "goal": "Title, context, and central thesis"},
+      {"slot": 2, "role": "content", "goal": "Motivation and why prior approaches fail"},
+      {"slot": 3, "role": "content", "goal": "Problem formulation / research questions"},
+      {"slot": 4, "role": "figure_focus", "goal": "Method overview / system architecture (marked as schematic)"},
+      {"slot": 5, "role": "content", "goal": "Key technical mechanism or experimental protocol"},
+      {"slot": 6, "role": "table_focus", "goal": "Experimental setup, datasets/materials, and evaluation metrics"},
+      {"slot": 7, "role": "figure_focus", "goal": "Main experimental result #1 with units and error bars/conditions"},
+      {"slot": 8, "role": "figure_focus", "goal": "Main experimental result #2 or mechanistic analysis"},
+      {"slot": 9, "role": "table_focus", "goal": "Comparative benchmark / ablation study"},
+      {"slot": 10, "role": "two_content", "goal": "Limitations, failure cases, and scope boundaries"},
+      {"slot": 11, "role": "summary", "goal": "Synthesis of verified takeaways and future work"}
+    ]
+  },
+  "audience_adaptation": {
+    "domain_peers_or_conference": "Lead with precise technical gap, mechanism, quantitative gains with units/uncertainty, and rigorous ablation/limitations.",
+    "advisor_or_group_meeting": "Emphasize experimental conditions, reproduction details, negative results/caveats, and concrete next steps.",
+    "interdisciplinary_or_review_panel": "Spend one extra slide framing real-world significance and intuition before technical details; define acronyms on first use."
+  },
+  "slide_density_guardrails": {
+    "max_primary_claim_per_slide": 1,
+    "recommended_bullets_per_slide": "3 to 5 concise bullets",
+    "max_words_per_bullet_en": 18,
+    "max_chars_per_bullet_zh": 36,
+    "min_body_font_pt": 12,
+    "min_caption_or_table_font_pt": 10.5,
+    "speaker_notes_max_jaccard_overlap_with_slide": 0.65
+  },
+  "exception_handling_matrix": {
+    "encrypted_or_corrupt_pdf": "Do not fabricate content. Output honest result.json with status='failed' or 'unanswerable' and exact preflight error in uncertainty.",
+    "scanned_or_garbled_pdf_pages": "Run OCR if tesseract is available; otherwise flag low-confidence/unreadable pages in uncertainty and never guess blurred numbers.",
+    "figure_not_extractable_as_image": "Do not fabricate synthetic plots or invent curve data. Insert an explicit provenance notice citing exact paper Fig. N and page, and log in uncertainty.",
+    "formula_is_bitmap_image": "Crop the original formula region or transcribe only verified symbols; if illegible, record in uncertainty without guessing.",
+    "template_insufficient_placeholders": "Stay strictly inside the template master and safe margins; use controlled internal split boxes and log the layout adaptation in change_records.",
+    "missing_template_fonts": "Use fc-list audit from inspect_case.py; apply minimal metric-compatible fallback (e.g., Calibri->Carlito, Arial->Liberation Sans) only if needed, and log exact mapping in change_records and uncertainty.",
+    "slide_count_tight_limit": "Prioritize core thesis, method, primary evidence, and limitations; move secondary ablations and derivation details into speaker notes Q&A backup."
+  }
+}
