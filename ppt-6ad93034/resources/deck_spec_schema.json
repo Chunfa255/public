@@ -1,0 +1,237 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Academic Presentation Deck Spec",
+  "description": "Compact declarative specification used by build_or_edit_deck.py to generate, edit, or adapt native editable academic presentations while preserving master templates and slide-level evidence provenance.",
+  "type": "object",
+  "required": ["mode", "slides"],
+  "properties": {
+    "case_id": {
+      "type": "string",
+      "description": "Exact case_id from /input/case.json."
+    },
+    "mode": {
+      "type": "string",
+      "enum": ["generate", "edit", "adapt"],
+      "description": "generate: build from target-template.pptx; edit: non-destructively modify starting-deck.pptx; adapt: migrate starting-deck.pptx onto target-template.pptx."
+    },
+    "title": {
+      "type": "string",
+      "description": "Deck presentation title."
+    },
+    "audience": {
+      "type": "string",
+      "description": "Target audience (e.g., thesis committee, peer conference, lab group, grant panel)."
+    },
+    "language": {
+      "type": "string",
+      "description": "Primary presentation language (e.g., zh, en, zh-en)."
+    },
+    "target_slide_count": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "total_duration_minutes": {
+      "type": "number",
+      "minimum": 0
+    },
+    "template_path": {
+      "type": "string",
+      "description": "Path to target-template.pptx (auto-resolved from case_profile.json if omitted)."
+    },
+    "starting_deck_path": {
+      "type": "string",
+      "description": "Path to starting-deck.pptx for edit/adapt modes."
+    },
+    "footer_text": {
+      "type": "string",
+      "description": "Optional footer override; leave omitted to preserve template master footer."
+    },
+    "change_summary": {
+      "type": "string",
+      "description": "High-level reason for this generation or editing pass."
+    },
+    "slides": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["slide_id", "action"],
+        "properties": {
+          "slide_id": {
+            "type": "string",
+            "description": "Stable identifier such as S01, S02."
+          },
+          "action": {
+            "type": "string",
+            "enum": ["create", "keep", "edit", "add", "delete"],
+            "description": "create (generate/adapt), keep (unchanged slide in edit mode), edit (targeted modification), add (new slide), delete (remove source slide)."
+          },
+          "source_slide_index": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "1-based slide index in starting-deck.pptx for keep/edit/delete/adapt."
+          },
+          "layout_index": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "0-based slide layout index in target-template.pptx."
+          },
+          "layout_name": {
+            "type": "string",
+            "description": "Optional layout name fallback if layout_index is omitted."
+          },
+          "narrative_role": {
+            "type": "string",
+            "description": "Role in the research storyline (e.g., title, motivation, research_question, method, experimental_setup, key_result, comparison, ablation, limitations, conclusion)."
+          },
+          "claim": {
+            "type": "string",
+            "description": "Single crisp takeaway claim this slide argues."
+          },
+          "title": {
+            "type": "string",
+            "description": "Slide headline (action-oriented claim or clear section title)."
+          },
+          "subtitle": {
+            "type": "string",
+            "description": "Optional subtitle / author / affiliation / date line."
+          },
+          "bullets": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                { "type": "string" },
+                {
+                  "type": "object",
+                  "required": ["text"],
+                  "properties": {
+                    "text": { "type": "string" },
+                    "level": { "type": "integer", "minimum": 0, "maximum": 3 },
+                    "bold_prefix": { "type": "string" }
+                  }
+                }
+              ]
+            }
+          },
+          "right_bullets": {
+            "type": "array",
+            "description": "Optional second column bullets for two-content layouts.",
+            "items": {
+              "oneOf": [
+                { "type": "string" },
+                {
+                  "type": "object",
+                  "required": ["text"],
+                  "properties": {
+                    "text": { "type": "string" },
+                    "level": { "type": "integer", "minimum": 0, "maximum": 3 },
+                    "bold_prefix": { "type": "string" }
+                  }
+                }
+              ]
+            }
+          },
+          "figure": {
+            "type": "object",
+            "description": "Real image file to insert with locked aspect ratio (never fabricate placeholder images).",
+            "properties": {
+              "path": { "type": "string" },
+              "caption": { "type": "string" },
+              "source_ref": { "type": "string" },
+              "handling": {
+                "type": "string",
+                "enum": ["original_figure", "redrawn_from_verified_data", "referenced_unavailable"]
+              },
+              "box_in": {
+                "type": "array",
+                "items": { "type": "number" },
+                "minItems": 4,
+                "maxItems": 4,
+                "description": "Optional [left, top, width, height] in inches; otherwise uses template placeholder or safe right/bottom zone."
+              }
+            }
+          },
+          "table": {
+            "type": "object",
+            "description": "Native editable PowerPoint table.",
+            "properties": {
+              "headers": { "type": "array", "items": { "type": "string" } },
+              "rows": {
+                "type": "array",
+                "items": { "type": "array", "items": { "type": "string" } }
+              },
+              "caption": { "type": "string" },
+              "source_ref": { "type": "string" },
+              "box_in": {
+                "type": "array",
+                "items": { "type": "number" },
+                "minItems": 4,
+                "maxItems": 4
+              }
+            }
+          },
+          "callout": {
+            "type": "string",
+            "description": "Optional bottom takeaway banner / key limitation callout."
+          },
+          "slot_edits": {
+            "type": "array",
+            "description": "Fine-grained shape edits in edit mode (by placeholder_idx or shape_name).",
+            "items": {
+              "type": "object",
+              "properties": {
+                "placeholder_idx": { "type": "integer" },
+                "shape_name": { "type": "string" },
+                "text": { "type": "string" },
+                "bullets": { "type": "array", "items": { "type": "string" } }
+              }
+            }
+          },
+          "speaker_notes": {
+            "type": "string",
+            "description": "Concise spoken commentary and transition cue for the presenter."
+          },
+          "duration_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "edit_reason": {
+            "type": "string",
+            "description": "Why this slide was created, edited, kept, or deleted."
+          },
+          "evidence_refs": {
+            "type": "array",
+            "description": "Traceable links back to paper sections, figures, tables, or verified numeric facts.",
+            "items": {
+              "type": "object",
+              "required": ["source_id"],
+              "properties": {
+                "source_id": { "type": "string" },
+                "source_type": { "type": "string" },
+                "location": { "type": "string" },
+                "exact_quote_or_value": { "type": "string" }
+              }
+            }
+          },
+          "uncertainties": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        }
+      }
+    },
+    "exceptions": {
+      "type": "array",
+      "description": "Honest list of missing assets, bitmap-only figures, slot limitations, or unresolved input constraints.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "category": { "type": "string" },
+          "severity": { "type": "string", "enum": ["info", "warning", "error"] },
+          "slide_id": { "type": "string" },
+          "message": { "type": "string" },
+          "mitigation": { "type": "string" }
+        }
+      }
+    }
+  }
+}
