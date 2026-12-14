@@ -21,21 +21,32 @@
 
 ---
 
-## 第二期赛题（科研绘图与学术 PPT）
+## 第二期及 12 月专项赛题（10 Challenges Completed 2026-12-13）
 
-| 赛题编号 | 赛题 ID (`Challenge Slug`) | 赛题名称 | Skill 名称 | 目录链接 | 核心文档 |
-|:---:|---|---|---|---|---|
-| S06 | `challenge-aa714625` | 科研绘图·规范导出与文件检查 | `sci-artwork-export-preflight` | [`./challenge-aa714625`](./challenge-aa714625) | [SKILL.md](./challenge-aa714625/SKILL.md) · [SUBMISSION.md](./challenge-aa714625/SUBMISSION.md) · [README.md](./challenge-aa714625/README.md) |
+### 科研绘图与数据可视化（4 题）
 
----
+| 赛题 ID (`Challenge Slug`) | 赛题名称 | Skill 名称 | 目录链接 | 核心文档 |
+|---|---|---|---|---|
+| `challenge-c6011c12` | 科研绘图·系列图的素材与风格统一 | `sci-series-style-unifier` | [`./challenge-c6011c12`](./challenge-c6011c12) | [SKILL.md](./challenge-c6011c12/SKILL.md) · [SUBMISSION.md](./challenge-c6011c12/SUBMISSION.md) |
+| `challenge-f2630d48` | 科研绘图·文字修正与中英双语排版 | `sci-figure-text-bilingual` | [`./challenge-f2630d48`](./challenge-f2630d48) | [SKILL.md](./challenge-f2630d48/SKILL.md) · [SUBMISSION.md](./challenge-f2630d48/SUBMISSION.md) |
+| `challenge-aa714625` | 科研绘图·规范导出与文件检查 | `sci-artwork-export-preflight` | [`./challenge-aa714625`](./challenge-aa714625) | [SKILL.md](./challenge-aa714625/SKILL.md) · [SUBMISSION.md](./challenge-aa714625/SUBMISSION.md) |
+| `challenge-9562cc8d` | 科研数据可视化 (`Research Data Visualization`) | `sci-data-viz` | [`./challenge-9562cc8d`](./challenge-9562cc8d) | [SKILL.md](./challenge-9562cc8d/SKILL.md) · [SUBMISSION.md](./challenge-9562cc8d/SUBMISSION.md) |
 
-## 专项扩展赛题（Extended Playground Challenges）
+### 学术 PPT（3 题）
+
+| 赛题 ID (`Challenge Slug`) | 赛题名称 | Skill 名称 | 目录链接 | 核心文档 |
+|---|---|---|---|---|
+| `ppt-c7b80f0d` | 论文转学术 PPT (`From Research Paper to Academic Presentation`) | `paper-to-academic-ppt` | [`./ppt-c7b80f0d`](./ppt-c7b80f0d) | [SKILL.md](./ppt-c7b80f0d/SKILL.md) · [SUBMISSION.md](./ppt-c7b80f0d/SUBMISSION.md) |
+| `ppt-6ad93034` | 学术 PPT 生成与编辑 (`Academic Presentation Generation and Editing`) | `academic-ppt-builder` | [`./ppt-6ad93034`](./ppt-6ad93034) | [SKILL.md](./ppt-6ad93034/SKILL.md) · [SUBMISSION.md](./ppt-6ad93034/SUBMISSION.md) |
+| `ppt-710fbc72` | 学术 PPT 模板与格式适配 (`Academic Presentation Template and Layout Adaptation`) | `academic-ppt-template-adapter` | [`./ppt-710fbc72`](./ppt-710fbc72) | [SKILL.md](./ppt-710fbc72/SKILL.md) · [SUBMISSION.md](./ppt-710fbc72/SUBMISSION.md) |
+
+### 科研数据清洗、统计与多步分析（3 题）
 
 | 赛题 ID (`Challenge Slug`) | 赛题名称 | Skill 名称 | 目录链接 | 核心文档 |
 |---|---|---|---|---|
 | `challenge-a0e888fa` | 科研数据清洗与处理 | `scientific-data-cleaning` | [`./challenge-a0e888fa`](./challenge-a0e888fa) | [SKILL.md](./challenge-a0e888fa/SKILL.md) · [SUBMISSION.md](./challenge-a0e888fa/SUBMISSION.md) |
 | `challenge-c0e1e220` | 统计分析与结果解读 | `sci-stat-analysis-interpreter` | [`./challenge-c0e1e220`](./challenge-c0e1e220) | [SKILL.md](./challenge-c0e1e220/SKILL.md) · [SUBMISSION.md](./challenge-c0e1e220/SUBMISSION.md) |
-| `ppt-c7b80f0d` | 论文转学术 PPT | `paper-to-academic-ppt` | [`./ppt-c7b80f0d`](./ppt-c7b80f0d) | [SKILL.md](./ppt-c7b80f0d/SKILL.md) · [SUBMISSION.md](./ppt-c7b80f0d/SUBMISSION.md) |
+| `agent-6aefb2fd` | 科研多步骤数据分析 (`Multistep Scientific Data Analysis`) | `sci-multistep-data-analysis` | [`./agent-6aefb2fd`](./agent-6aefb2fd) | [SKILL.md](./agent-6aefb2fd/SKILL.md) · [SUBMISSION.md](./agent-6aefb2fd/SUBMISSION.md) |
 
 ---
 
