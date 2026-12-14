@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+sys.dont_write_bytecode = True
 
 MM_PER_INCH = 25.4
 PT_PER_INCH = 72.0
@@ -75,20 +78,25 @@ def _to_bytes(value: float, unit: Optional[str]) -> int:
     return int(round(value * 1024 * 1024))
 
 
-def _flatten_lookup(data: Dict[str, Any]) -> Dict[str, Any]:
-    """Build a case-insensitive shallow+1-level lookup preserving original top-level priority."""
+def _flatten_lookup(data: Dict[str, Any], max_depth: int = 4) -> Dict[str, Any]:
+    """Recursively build a case-insensitive key lookup giving shallower keys higher priority."""
     lookup: Dict[str, Any] = {}
-    for k, v in data.items():
-        lookup[k.lower()] = v
-    for k, v in data.items():
-        if isinstance(v, dict):
-            prefix = k.lower()
-            for sk, sv in v.items():
-                sk_l = sk.lower()
-                lookup.setdefault(f"{prefix}.{sk_l}", sv)
-                lookup.setdefault(f"{prefix}_{sk_l}", sv)
-                if sk_l not in lookup:
-                    lookup[sk_l] = sv
+    queue: List[Tuple[str, Dict[str, Any], int]] = [("", data, 0)]
+    wrapper_roots = {"requirements", "spec", "export", "export_spec", "artwork", "figure", "target", "config", "rules", "output"}
+
+    while queue:
+        prefix, obj, depth = queue.pop(0)
+        for k, v in obj.items():
+            kl = str(k).strip().lower()
+            full_dot = f"{prefix}.{kl}" if prefix else kl
+            full_us = f"{prefix}_{kl}" if prefix else kl
+            lookup.setdefault(full_dot, v)
+            lookup.setdefault(full_us, v)
+            lookup.setdefault(kl, v)
+            if isinstance(v, dict) and depth < max_depth:
+                # Unwrap common top-level envelopes directly so nested keys like dimensions.width_mm resolve
+                next_prefix = "" if (depth == 0 and kl in wrapper_roots) else full_dot
+                queue.append((next_prefix, v, depth + 1))
     return lookup
 
 
@@ -609,6 +617,23 @@ def load_and_normalize_spec(spec_path: Path) -> Dict[str, Any]:
 
     dims = _parse_dimensions(raw, lookup)
     dpi_info = _parse_dpi(lookup)
+
+    # Support pixel dimensions when width_mm/height_mm are omitted and DPI is known
+    px_dpi = dpi_info["target_dpi"] or 300
+    if dims["width_mm"] is None:
+        wpx = _first_present(lookup, ["width_px", "pixel_width", "width_pixels", "dimensions.width_px"])
+        n, _ = _parse_number_and_unit(wpx, "px")
+        if n is not None and n > 0:
+            w_in = n / float(px_dpi)
+            dims["width_in"] = round(w_in, 6)
+            dims["width_mm"] = round(w_in * MM_PER_INCH, 4)
+    if dims["height_mm"] is None:
+        hpx = _first_present(lookup, ["height_px", "pixel_height", "height_pixels", "dimensions.height_px"])
+        n, _ = _parse_number_and_unit(hpx, "px")
+        if n is not None and n > 0:
+            h_in = n / float(px_dpi)
+            dims["height_in"] = round(h_in, 6)
+            dims["height_mm"] = round(h_in * MM_PER_INCH, 4)
 
     color_raw = _first_present(lookup, ["color_mode", "color_space", "colorspace", "colour_mode", "colour_space", "color.mode", "color"])
     color_mode = normalize_color_mode(color_raw)

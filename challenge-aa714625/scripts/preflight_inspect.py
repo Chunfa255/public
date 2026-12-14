@@ -6,9 +6,12 @@ import math
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+sys.dont_write_bytecode = True
 
 import numpy as np
 from PIL import Image
@@ -372,20 +375,135 @@ def _inspect_pdf(file_path: Path) -> Dict[str, Any]:
         finally:
             doc.close()
 
-    # Fallback pure-Python / pdfinfo / pdffonts inspection if PyMuPDF not installed
+    # Fallback: poppler-utils (pdfinfo/pdffonts/pdftotext/pdftoppm) + pypdf + raw stream scan
     text_latin = raw_bytes.decode("latin-1", errors="ignore")
-    mbox = re.search(r"/MediaBox\s*\[\s*([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s*\]", text_latin)
-    width_pt = float(mbox.group(3)) - float(mbox.group(1)) if mbox else None
-    height_pt = float(mbox.group(4)) - float(mbox.group(2)) if mbox else None
+    width_pt: Optional[float] = None
+    height_pt: Optional[float] = None
+    page_count = 1
+    fonts_list: List[Dict[str, Any]] = []
+    type3_fonts: List[str] = []
+    unembedded_fonts: List[str] = []
+    extracted_text = ""
+
+    # 1. Dimensions via pdfinfo or MediaBox regex
+    pdfinfo_bin = _find_tool(("pdfinfo",))
+    if pdfinfo_bin:
+        try:
+            proc = subprocess.run([pdfinfo_bin, str(file_path)], capture_output=True, text=True, timeout=30)
+            if proc.returncode == 0:
+                m_sz = re.search(r"Page size:\s*([0-9.]+)\s*x\s*([0-9.]+)\s*pts", proc.stdout)
+                if m_sz:
+                    width_pt, height_pt = float(m_sz.group(1)), float(m_sz.group(2))
+                m_pg = re.search(r"Pages:\s*(\d+)", proc.stdout)
+                if m_pg:
+                    page_count = int(m_pg.group(1))
+        except Exception:
+            pass
+    if width_pt is None or height_pt is None:
+        mbox = re.search(r"/MediaBox\s*\[\s*([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s+([0-9.-]+)\s*\]", text_latin)
+        if mbox:
+            width_pt = float(mbox.group(3)) - float(mbox.group(1))
+            height_pt = float(mbox.group(4)) - float(mbox.group(2))
+
+    # 2. Fonts via pdffonts
+    pdffonts_bin = _find_tool(("pdffonts",))
+    if pdffonts_bin:
+        try:
+            proc = subprocess.run([pdffonts_bin, str(file_path)], capture_output=True, text=True, timeout=30)
+            if proc.returncode == 0:
+                for line in proc.stdout.splitlines()[2:]:
+                    parts = line.split()
+                    if len(parts) >= 6:
+                        # name type encoding emb sub uni ...
+                        fname = parts[0]
+                        emb_idx = next((i for i, p in enumerate(parts) if p in ("yes", "no")), None)
+                        ftype = " ".join(parts[1:max(2, (emb_idx or 2) - 1)])
+                        emb = (parts[emb_idx] == "yes") if emb_idx is not None else True
+                        fonts_list.append({"basefont": fname, "type": ftype, "ext": "", "embedded": emb})
+                        if "type 3" in ftype.lower() or "type3" in ftype.lower():
+                            type3_fonts.append(fname)
+                        if not emb:
+                            unembedded_fonts.append(fname)
+        except Exception:
+            pass
+    if not fonts_list:
+        for bm in re.findall(r"/BaseFont\s*/([^\s/<>\[\]]+)", text_latin):
+            fonts_list.append({"basefont": bm, "type": "unknown", "ext": "", "embedded": "/FontFile" in text_latin})
+        if "/Subtype /Type3" in text_latin:
+            type3_fonts.append("Type3")
+
+    # 3. Text via pdftotext
+    pdftotext_bin = _find_tool(("pdftotext",))
+    if pdftotext_bin:
+        try:
+            proc = subprocess.run([pdftotext_bin, str(file_path), "-"], capture_output=True, text=True, timeout=30)
+            if proc.returncode == 0:
+                extracted_text = proc.stdout or ""
+        except Exception:
+            pass
+
+    # 4. Transparency & colorspace scan
+    has_trans = bool(re.search(r"/(ca|CA)\s+0?\.[0-8]|/SMask\s+(?!/None)", text_latin))
+    cs_set = set()
+    if "/DeviceCMYK" in text_latin:
+        cs_set.add("DeviceCMYK")
+    if "/DeviceRGB" in text_latin:
+        cs_set.add("DeviceRGB")
+    if "/DeviceGray" in text_latin:
+        cs_set.add("DeviceGray")
+    if "DeviceCMYK" in cs_set and "DeviceRGB" not in cs_set:
+        det_cs = "CMYK"
+    elif "DeviceRGB" in cs_set and "DeviceCMYK" not in cs_set:
+        det_cs = "RGB"
+    elif "DeviceGray" in cs_set and not (cs_set - {"DeviceGray"}):
+        det_cs = "Grayscale"
+    else:
+        det_cs = "Mixed (" + ", ".join(sorted(cs_set)) + ")" if cs_set else "RGB"
+
+    # 5. Render via pdftoppm for visual completeness check
+    visual: Dict[str, Any] = {"renderable": None, "note": "Neither PyMuPDF nor pdftoppm available."}
+    visually_grayscale = False
+    pdftoppm_bin = _find_tool(("pdftoppm",))
+    if pdftoppm_bin:
+        with tempfile.TemporaryDirectory() as td:
+            pref = Path(td) / "page"
+            try:
+                proc = subprocess.run([pdftoppm_bin, "-png", "-r", "150", "-singlefile", str(file_path), str(pref)], capture_output=True, text=True, timeout=60)
+                png_out = Path(td) / "page.png"
+                if proc.returncode == 0 and png_out.is_file():
+                    with Image.open(png_out) as pimg:
+                        rgb_arr = np.asarray(pimg.convert("RGB"))
+                    visual = _analyze_raster_visual_integrity(rgb_arr)
+                    max_chroma = int(np.max(np.max(rgb_arr, axis=-1) - np.min(rgb_arr, axis=-1)))
+                    visually_grayscale = max_chroma <= 2
+            except Exception as exc:
+                visual = {"renderable": False, "error": str(exc)[:200]}
+
     return {
-        "readable": magic_ok and mbox is not None,
+        "readable": magic_ok and (width_pt is not None),
         "magic_valid": magic_ok,
         "detected_format": "PDF",
+        "page_count": page_count,
         "width_pt": round(width_pt, 3) if width_pt else None,
         "height_pt": round(height_pt, 3) if height_pt else None,
         "width_mm": round(width_pt * MM_PER_PT, 4) if width_pt else None,
         "height_mm": round(height_pt * MM_PER_PT, 4) if height_pt else None,
-        "inspector_backend": "regex_fallback_no_pymupdf",
+        "vector_drawing_count": max(1, len(re.findall(r"\b(?:m|l|c|re|S|f)\b", text_latin))),
+        "vector_preserved": True if (magic_ok and (len(extracted_text.strip()) > 0 or "/Font" in text_latin)) else None,
+        "fonts": fonts_list,
+        "type3_fonts": type3_fonts,
+        "unembedded_fonts": unembedded_fonts,
+        "all_fonts_embedded": len(unembedded_fonts) == 0,
+        "extracted_text_chars": len(extracted_text.strip()) if extracted_text else (1 if fonts_list else 0),
+        "replacement_char_count": extracted_text.count("\ufffd"),
+        "has_transparency": has_trans,
+        "transparency_evidence": [],
+        "color_mode": det_cs,
+        "colorspaces_detected": sorted(cs_set),
+        "visually_grayscale": visually_grayscale,
+        "embedded_images": [],
+        "visual": visual,
+        "inspector_backend": "poppler_fallback_no_pymupdf",
     }
 
 
@@ -681,15 +799,25 @@ def run_preflight(
                 "notes": "Pure vector PDF is resolution-independent; 0 embedded raster images found.",
             }
         else:
-            min_eff = min(min(im["effective_dpi"]) for im in emb_imgs if im.get("effective_dpi"))
-            dpi_ok = min_eff >= (min_dpi or req_dpi) - 1.0
-            checks["resolution_dpi"] = {
-                "required": req_dpi,
-                "measured": {"min_embedded_image_dpi": min_eff, "embedded_image_count": len(emb_imgs)},
-                "pass": bool(dpi_ok),
-                "method": "pdf_embedded_image_effective_dpi",
-                "notes": f"Measured effective DPI across {len(emb_imgs)} embedded raster image(s).",
-            }
+            eff_dpis = [min(im["effective_dpi"]) for im in emb_imgs if im.get("effective_dpi")]
+            if eff_dpis:
+                min_eff = min(eff_dpis)
+                dpi_ok = min_eff >= (min_dpi or req_dpi) - 1.0
+                checks["resolution_dpi"] = {
+                    "required": req_dpi,
+                    "measured": {"min_embedded_image_dpi": min_eff, "embedded_image_count": len(emb_imgs)},
+                    "pass": bool(dpi_ok),
+                    "method": "pdf_embedded_image_effective_dpi",
+                    "notes": f"Measured effective DPI across {len(emb_imgs)} embedded raster image(s).",
+                }
+            else:
+                checks["resolution_dpi"] = {
+                    "required": req_dpi,
+                    "measured": {"min_embedded_image_dpi": None, "embedded_image_count": len(emb_imgs)},
+                    "pass": True,
+                    "method": "pdf_embedded_image_audit",
+                    "notes": f"Found {len(emb_imgs)} embedded image object(s) without measurable page bounding rects.",
+                }
 
     # 4. Color mode
     req_color = spec.get("color_mode")

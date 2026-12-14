@@ -13,6 +13,8 @@ import warnings
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+sys.dont_write_bytecode = True
+
 import matplotlib
 
 matplotlib.use("Agg")
@@ -182,7 +184,12 @@ def load_figure_from_script(script_path: Path) -> Figure:
         added_sys_path = True
 
     old_cwd = os.getcwd()
+    old_show = plt.show
+    old_use = matplotlib.use
+    pre_fignums = set(plt.get_fignums())
     try:
+        plt.show = lambda *a, **k: None  # Prevent interactive GUI hang inside headless runner
+        matplotlib.use = lambda *a, **k: None  # Prevent backend switch away from Agg
         os.chdir(parent_dir)
         mod_name = f"_artwork_src_{script_abs.stem}_{abs(hash(str(script_abs))) % 100000}"
         module_spec = importlib.util.spec_from_file_location(mod_name, str(script_abs))
@@ -195,6 +202,8 @@ def load_figure_from_script(script_path: Path) -> Figure:
             raise AttributeError(f"Script {script_abs.name} does not expose a callable make_figure() function.")
         result = module.make_figure()
     finally:
+        plt.show = old_show
+        matplotlib.use = old_use
         os.chdir(old_cwd)
         if added_sys_path and parent_dir in sys.path:
             sys.path.remove(parent_dir)
@@ -203,6 +212,12 @@ def load_figure_from_script(script_path: Path) -> Figure:
         return result
     if isinstance(result, tuple) and result and isinstance(result[0], Figure):
         return result[0]
+    if result is None:
+        new_figs = [n for n in plt.get_fignums() if n not in pre_fignums]
+        if new_figs:
+            return plt.figure(new_figs[-1])
+        if plt.get_fignums():
+            return plt.gcf()
     raise TypeError(f"make_figure() must return a matplotlib.figure.Figure, got {type(result).__name__}")
 
 
@@ -225,7 +240,7 @@ def _collect_all_texts(fig: Figure) -> List[Text]:
     for ax in fig.axes:
         for t in ax.texts:
             _add(t)
-        for t in (ax.title, ax._left_title, ax._right_title, ax.xaxis.label, ax.yaxis.label):
+        for t in (ax.title, getattr(ax, "_left_title", None), getattr(ax, "_right_title", None), ax.xaxis.label, ax.yaxis.label):
             _add(t)
         for t in ax.get_xticklabels() + ax.get_yticklabels():
             _add(t)
@@ -344,8 +359,22 @@ def flatten_figure_transparency(fig: Figure, adaptations: List[str]) -> int:
         c_alpha = coll.get_alpha()
         changed = False
 
-        # Ensure mappable arrays have realized RGBA arrays
+        # Preserve ScalarMappable (e.g. scatter(c=z), pcolormesh) attached colorbars by blending colormap over local_bg
         if coll.get_array() is not None:
+            if c_alpha is not None and np.ndim(c_alpha) == 0 and float(c_alpha) < 1.0:
+                try:
+                    cmap = coll.get_cmap()
+                    samples = cmap(np.linspace(0.0, 1.0, 256))
+                    a = np.clip(samples[:, 3:4] * float(c_alpha), 0.0, 1.0)
+                    bg = np.array(local_bg, dtype=float).reshape(1, 3)
+                    samples[:, :3] = a * samples[:, :3] + (1.0 - a) * bg
+                    samples[:, 3] = 1.0
+                    coll.set_cmap(mcolors.ListedColormap(samples))
+                    coll.set_alpha(1.0)
+                    flattened_count += 1
+                    return
+                except Exception:
+                    pass
             coll.update_scalarmappable()
 
         def _process_rgba_array(arr: np.ndarray) -> Tuple[Optional[np.ndarray], bool]:
@@ -461,7 +490,7 @@ def flatten_figure_transparency(fig: Figure, adaptations: List[str]) -> int:
             _flatten_collection(coll, ax_bg)
         for im in ax.images:
             _flatten_image(im, ax_bg)
-        for txt in ax.texts + [ax.title, ax._left_title, ax._right_title, ax.xaxis.label, ax.yaxis.label]:
+        for txt in ax.texts + [t for t in (ax.title, getattr(ax, "_left_title", None), getattr(ax, "_right_title", None), ax.xaxis.label, ax.yaxis.label) if t is not None]:
             _flatten_text(txt, ax_bg)
         leg = ax.get_legend()
         if leg is not None:
@@ -1131,10 +1160,15 @@ def export_figure_by_spec(
     missing_glyph_warnings: List[str] = []
 
     font_spec = spec["fonts"]
+    script_has_cjk = False
+    try:
+        script_has_cjk = _has_cjk(script_path.read_text(encoding="utf-8", errors="ignore"))
+    except Exception:
+        script_has_cjk = False
     font_chain, font_info = resolve_font_chain(
         font_spec.get("preferred_family"),
         font_spec.get("allowed_fonts", []),
-        need_cjk=False,
+        need_cjk=script_has_cjk,
     )
     configure_rcparams(spec, font_chain, font_info["wants_serif"])
 
@@ -1142,11 +1176,21 @@ def export_figure_by_spec(
         warnings.simplefilter("always")
         fig = load_figure_from_script(script_path)
 
-        # Target physical size (default to current figure size if unspecified)
+        # Target physical size (preserve aspect ratio when only one axis is specified)
         cur_w_in, cur_h_in = fig.get_size_inches()
         dims = spec["dimensions"]
-        target_w_in = dims["width_in"] if dims["width_in"] is not None else float(cur_w_in)
-        target_h_in = dims["height_in"] if dims["height_in"] is not None else float(cur_h_in)
+        if dims["width_in"] is not None and dims["height_in"] is not None:
+            target_w_in = float(dims["width_in"])
+            target_h_in = float(dims["height_in"])
+        elif dims["width_in"] is not None:
+            target_w_in = float(dims["width_in"])
+            target_h_in = target_w_in * (float(cur_h_in) / max(float(cur_w_in), 1e-6))
+        elif dims["height_in"] is not None:
+            target_h_in = float(dims["height_in"])
+            target_w_in = target_h_in * (float(cur_w_in) / max(float(cur_h_in), 1e-6))
+        else:
+            target_w_in = float(cur_w_in)
+            target_h_in = float(cur_h_in)
 
         # Respect optional max_width_mm / max_height_mm if exact dimensions weren't specified
         if dims["width_in"] is None and dims["max_width_mm"] is not None:
