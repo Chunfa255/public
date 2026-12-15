@@ -1,26 +1,24 @@
 {
-  "version": "1.0.0",
-  "description": "Deterministic typography, layout, color contrast, figure fitting, and audit thresholds for Academic PPT Template & Layout Adaptation.",
+  "version": "1.1.0",
+  "description": "Deterministic typography, spacing, font fallback, and audit thresholds consumed directly by build_deck.py and audit_output.py.",
   "typography_ladder_pt": {
     "cover_title": { "default": 34, "steps": [34, 30, 26, 24], "min": 22 },
-    "cover_subtitle": { "default": 18, "steps": [18, 16, 14], "min": 13 },
+    "cover_subtitle": { "default": 16, "steps": [16, 14], "min": 13 },
     "section_title": { "default": 30, "steps": [30, 26, 24], "min": 20 },
     "slide_title": { "default": 24, "steps": [24, 22, 20, 18], "min": 16 },
     "body_l0": { "default": 17, "steps": [17, 16, 15, 14, 13, 12], "min": 12 },
     "body_l1": { "default": 15, "steps": [15, 14, 13, 12, 11], "min": 11 },
-    "body_l2": { "default": 13, "steps": [13, 12, 11], "min": 11 },
     "table_header": { "default": 13, "steps": [13, 12, 11, 10], "min": 10 },
     "table_cell": { "default": 12, "steps": [12, 11, 10], "min": 10 },
-    "caption": { "default": 11, "steps": [11, 10], "min": 9.5 },
-    "footer": { "default": 10, "steps": [10, 9], "min": 9 }
+    "caption": { "default": 10, "steps": [10.5, 10, 9.5], "min": 9.5 },
+    "footer": { "default": 9.5, "steps": [10, 9.5, 9], "min": 9 }
   },
   "spacing": {
-    "line_spacing_default": 1.18,
+    "line_spacing_default": 1.16,
     "line_spacing_compact": 1.08,
-    "space_after_pt_l0": 6,
-    "space_after_pt_l1": 3,
+    "space_after_pt_l0": 4.5,
+    "space_after_pt_l1": 2.5,
     "figure_gutter_in": 0.22,
-    "caption_height_in": 0.42,
     "safe_margin_fallback_ratio": {
       "left": 0.055,
       "right": 0.055,
@@ -38,14 +36,6 @@
       "Arial",
       "Helvetica"
     ],
-    "latin_serif": [
-      "Caladea",
-      "Liberation Serif",
-      "DejaVu Serif",
-      "Noto Serif",
-      "Cambria",
-      "Times New Roman"
-    ],
     "cjk_sans": [
       "Noto Sans CJK SC",
       "Noto Sans SC",
@@ -56,32 +46,24 @@
       "PingFang SC",
       "SimHei"
     ],
-    "cjk_serif": [
-      "Noto Serif CJK SC",
-      "Noto Serif SC",
-      "Source Han Serif SC",
-      "AR PL UMing CN",
-      "SimSun"
-    ],
     "metric_equivalents": {
       "Calibri": ["Carlito", "Liberation Sans", "DejaVu Sans", "Noto Sans"],
+      "Calibri Light": ["Carlito", "Liberation Sans", "Noto Sans", "DejaVu Sans"],
       "Arial": ["Liberation Sans", "DejaVu Sans", "Noto Sans", "Carlito"],
+      "Arial Narrow": ["Liberation Sans Narrow", "Liberation Sans", "Carlito", "DejaVu Sans"],
       "Helvetica": ["Liberation Sans", "DejaVu Sans", "Noto Sans"],
       "Times New Roman": ["Liberation Serif", "DejaVu Serif", "Caladea"],
       "Cambria": ["Caladea", "Liberation Serif", "DejaVu Serif"],
+      "DengXian": ["Noto Sans CJK SC", "Noto Sans SC", "WenQuanYi Zen Hei"],
+      "等线": ["Noto Sans CJK SC", "Noto Sans SC", "WenQuanYi Zen Hei"],
       "Microsoft YaHei": ["Noto Sans CJK SC", "WenQuanYi Zen Hei", "WenQuanYi Micro Hei"],
+      "微软雅黑": ["Noto Sans CJK SC", "WenQuanYi Zen Hei", "WenQuanYi Micro Hei"],
       "SimHei": ["Noto Sans CJK SC", "WenQuanYi Zen Hei"],
-      "SimSun": ["Noto Serif CJK SC", "Noto Sans CJK SC", "AR PL UMing CN"]
+      "黑体": ["Noto Sans CJK SC", "WenQuanYi Zen Hei"],
+      "SimSun": ["Noto Serif CJK SC", "Noto Sans CJK SC", "AR PL UMing CN"],
+      "宋体": ["Noto Serif CJK SC", "Noto Sans CJK SC", "AR PL UMing CN"],
+      "楷体": ["Noto Serif CJK SC", "Noto Sans CJK SC", "AR PL UKai CN"]
     }
-  },
-  "layout_role_keywords": {
-    "cover": ["title slide", "cover", "封面", "首页", "标题幻灯片", "title only cover"],
-    "section": ["section", "divider", "章节", "过渡", "节标题"],
-    "two_column": ["two content", "comparison", "two column", "两栏", "双栏", "比较", "对比"],
-    "picture_caption": ["picture", "caption", "media", "图片", "图文"],
-    "title_content": ["title and content", "content", "标题和内容", "正文", "内容"],
-    "title_only": ["title only", "仅标题"],
-    "blank": ["blank", "空白"]
   },
   "audit_thresholds": {
     "aspect_distortion_warn_pct": 3.0,

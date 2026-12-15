@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import sys
+sys.dont_write_bytecode = True
+
 import argparse
 import json
 import os
@@ -15,31 +18,65 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-NS = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main"}
+NS = {
+    "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+    "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
+}
+CJK_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]")
+LATIN_RE = re.compile(r"[A-Za-z0-9]")
 
 
-def extract_pptx_declared_fonts(pptx_path: Path) -> list[str]:
-    """Scan slide XML and theme XML inside PPTX to list declared non-placeholder font typefaces."""
-    fonts: set[str] = set()
+def extract_pptx_font_usage(pptx_path: Path) -> tuple[list[str], list[str]]:
+    """Return (slide_actively_used_fonts, theme_declared_fonts).
+    Only counts a:ea fonts when runs actually contain CJK glyphs, avoiding false-positive substitution warnings on EN-only decks.
+    """
+    used_fonts: set[str] = set()
+    theme_fonts: set[str] = set()
     try:
         with zipfile.ZipFile(pptx_path, "r") as zf:
             for name in zf.namelist():
                 if not name.endswith(".xml"):
                     continue
-                if not (name.startswith("ppt/slides/") or name.startswith("ppt/theme/") or name.startswith("ppt/slideMasters/")):
-                    continue
-                try:
-                    root = ET.fromstring(zf.read(name))
-                except Exception:
-                    continue
-                for tag in ("a:latin", "a:ea", "a:cs"):
-                    for node in root.findall(f".//{tag}", NS):
-                        tf = (node.attrib.get("typeface") or "").strip()
-                        if tf and not tf.startswith("+"):
-                            fonts.add(tf)
+                if name.startswith("ppt/slides/slide"):
+                    try:
+                        root = ET.fromstring(zf.read(name))
+                    except Exception:
+                        continue
+                    for r_node in root.findall(".//a:r", NS):
+                        t_node = r_node.find("a:t", NS)
+                        txt = (t_node.text or "") if t_node is not None else ""
+                        if not txt.strip():
+                            continue
+                        rPr = r_node.find("a:rPr", NS)
+                        if rPr is None:
+                            continue
+                        has_cjk = bool(CJK_RE.search(txt))
+                        has_lat = bool(LATIN_RE.search(txt)) or not has_cjk
+                        if has_lat:
+                            lat = rPr.find("a:latin", NS)
+                            if lat is not None:
+                                tf = (lat.attrib.get("typeface") or "").strip()
+                                if tf and not tf.startswith("+"):
+                                    used_fonts.add(tf)
+                        if has_cjk:
+                            ea = rPr.find("a:ea", NS)
+                            if ea is not None:
+                                tf = (ea.attrib.get("typeface") or "").strip()
+                                if tf and not tf.startswith("+"):
+                                    used_fonts.add(tf)
+                elif name.startswith("ppt/theme/") or name.startswith("ppt/slideMasters/"):
+                    try:
+                        root = ET.fromstring(zf.read(name))
+                    except Exception:
+                        continue
+                    for tag in ("a:latin", "a:ea", "a:cs"):
+                        for node in root.findall(f".//{tag}", NS):
+                            tf = (node.attrib.get("typeface") or "").strip()
+                            if tf and not tf.startswith("+"):
+                                theme_fonts.add(tf)
     except Exception:
         pass
-    return sorted(fonts)
+    return sorted(used_fonts), sorted(theme_fonts)
 
 
 def get_pptx_slide_count(pptx_path: Path) -> int:
@@ -52,7 +89,7 @@ def get_pptx_slide_count(pptx_path: Path) -> int:
 
 
 def extract_pdf_fonts(pdf_path: Path) -> dict[str, Any]:
-    """Extract actual PDF fonts via pymupdf (and pdffonts if available)."""
+    """Extract actual PDF fonts via pymupdf (and pdffonts fallback)."""
     fonts: set[str] = set()
     embedded_count = 0
     total_refs = 0
@@ -68,9 +105,7 @@ def extract_pdf_fonts(pdf_path: Path) -> dict[str, Any]:
         page_count = len(doc)
         for p in doc:
             for f in p.get_fonts(full=True):
-                # f = (xref, ext, type, basefont, name, encoding, referencer)
                 base = str(f[3] or "")
-                # Strip subset prefix like ABCDEF+FontName
                 clean = re.sub(r"^[A-Z]{6}\+", "", base).strip()
                 if clean:
                     fonts.add(clean)
@@ -91,6 +126,18 @@ def extract_pdf_fonts(pdf_path: Path) -> dict[str, Any]:
                 if clean:
                     fonts.add(clean)
 
+    # Fallback page count via pdfinfo when pymupdf is unavailable
+    if page_count == 0:
+        pdfinfo_bin = shutil.which("pdfinfo")
+        if pdfinfo_bin:
+            try:
+                proc = subprocess.run([pdfinfo_bin, str(pdf_path)], capture_output=True, text=True, timeout=15, check=False)
+                m = re.search(r"^Pages:\s+(\d+)", proc.stdout, re.M)
+                if m:
+                    page_count = int(m.group(1))
+            except Exception:
+                pass
+
     return {
         "pdf_page_count": page_count,
         "pdf_actual_fonts": sorted(fonts),
@@ -99,13 +146,13 @@ def extract_pdf_fonts(pdf_path: Path) -> dict[str, Any]:
     }
 
 
-def detect_font_substitutions(declared: list[str], actual_pdf: list[str]) -> list[dict[str, Any]]:
-    """Flag declared PPTX fonts that do not appear in the exported PDF font table."""
+def detect_font_substitutions(used_fonts: list[str], actual_pdf: list[str]) -> list[dict[str, Any]]:
+    """Flag actively used PPTX fonts that do not appear in the exported PDF font table."""
     if not actual_pdf:
         return []
     actual_norm = [re.sub(r"[\s\-_,]+", "", f).lower() for f in actual_pdf]
     subs: list[dict[str, Any]] = []
-    for dec in declared:
+    for dec in used_fonts:
         dn = re.sub(r"[\s\-_,]+", "", dec).lower()
         if not dn:
             continue
@@ -121,14 +168,19 @@ def detect_font_substitutions(declared: list[str], actual_pdf: list[str]) -> lis
     return subs
 
 
+def _numeric_png_key(path: Path) -> int:
+    m = re.search(r"(\d+)$", path.stem)
+    return int(m.group(1)) if m else 0
+
+
 def render_pdf_to_pngs(pdf_path: Path, previews_dir: Path, dpi: int) -> tuple[list[str], str]:
     previews_dir.mkdir(parents=True, exist_ok=True)
-    # Remove stale slide_*.png
-    for old in previews_dir.glob("slide_*.png"):
-        try:
-            old.unlink()
-        except Exception:
-            pass
+    for pattern in ("slide_*.png", "slide-*.png"):
+        for old in previews_dir.glob(pattern):
+            try:
+                old.unlink()
+            except Exception:
+                pass
 
     try:
         try:
@@ -153,7 +205,7 @@ def render_pdf_to_pngs(pdf_path: Path, previews_dir: Path, dpi: int) -> tuple[li
         proc = subprocess.run([pdftoppm, "-png", "-r", str(dpi), str(pdf_path), str(prefix)], capture_output=True, text=True, check=False)
         if proc.returncode != 0:
             return [], f"pdftoppm_failed ({proc.stderr.strip()[:200]})"
-        produced = sorted(previews_dir.glob("slide-*.png"))
+        produced = sorted(previews_dir.glob("slide-*.png"), key=_numeric_png_key)
         paths = []
         for idx, p in enumerate(produced, 1):
             target = previews_dir / f"slide_{idx:02d}.png"
@@ -176,16 +228,19 @@ def main() -> None:
     previews_dir = Path(args.previews_dir).resolve()
     report_path = Path(args.report)
 
-    declared_fonts = extract_pptx_declared_fonts(pptx_path)
+    used_fonts, theme_fonts = extract_pptx_font_usage(pptx_path)
     pptx_slides = get_pptx_slide_count(pptx_path)
     soffice_bin = shutil.which("soffice") or shutil.which("libreoffice")
 
     report: dict[str, Any] = {
         "pptx_path": str(pptx_path),
-        "pdf_path": str(pdf_path),
+        "pdf_path": None,
+        "requested_pdf_path": str(pdf_path),
         "previews_dir": str(previews_dir),
         "pptx_slide_count": pptx_slides,
-        "pptx_declared_fonts": declared_fonts,
+        "pptx_used_fonts": used_fonts,
+        "pptx_declared_fonts": used_fonts or theme_fonts,
+        "theme_declared_fonts": theme_fonts,
         "soffice_bin": soffice_bin,
         "soffice_version": None,
         "render_status": "not_started",
@@ -205,6 +260,12 @@ def main() -> None:
         report["render_status"] = "skipped_missing_soffice"
         report["errors"].append("LibreOffice (soffice) not found in PATH; PDF/PNG export skipped honestly.")
     else:
+        # Remove stale output PDF from previous runs so failed conversions never leave stale artifacts
+        if pdf_path.is_file():
+            try:
+                pdf_path.unlink()
+            except Exception:
+                pass
         try:
             ver_proc = subprocess.run([soffice_bin, "--version"], capture_output=True, text=True, timeout=15, check=False)
             report["soffice_version"] = (ver_proc.stdout or ver_proc.stderr).strip()
@@ -234,13 +295,14 @@ def main() -> None:
                 expected_pdf = Path(tmp_out) / f"{pptx_path.stem}.pdf"
                 if proc.returncode == 0 and expected_pdf.is_file():
                     shutil.copy2(expected_pdf, pdf_path)
+                    report["pdf_path"] = str(pdf_path)
                     font_info = extract_pdf_fonts(pdf_path)
-                    report["pdf_page_count"] = font_info["pdf_page_count"]
-                    report["pdf_actual_fonts"] = font_info["pdf_actual_fonts"]
-                    report["page_count_match"] = (font_info["pdf_page_count"] == pptx_slides)
-                    report["font_substitutions"] = detect_font_substitutions(declared_fonts, font_info["pdf_actual_fonts"])
-
                     pngs, png_backend = render_pdf_to_pngs(pdf_path, previews_dir, dpi=args.dpi)
+                    page_cnt = font_info["pdf_page_count"] or len(pngs)
+                    report["pdf_page_count"] = page_cnt
+                    report["pdf_actual_fonts"] = font_info["pdf_actual_fonts"]
+                    report["page_count_match"] = (page_cnt == pptx_slides)
+                    report["font_substitutions"] = detect_font_substitutions(used_fonts, font_info["pdf_actual_fonts"])
                     report["preview_pngs"] = pngs
                     report["png_backend"] = png_backend
                     report["render_status"] = "completed" if pngs else "pdf_only_png_failed"

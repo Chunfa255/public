@@ -2,47 +2,48 @@
 
 ## 好任务
 
-在科研组会、学位答辩与学术会议准备中，“将论文或旧演示稿迁入指定学术 PPT 模板”是高频刚需，但现有通用 AI Agent 生成的演示稿往往“表面像 PPT，实际不可用”：
-1. **母版与版式失真**：把整段论文原文硬贴进空白页（Blank），丢失目标模板的母版（`slideMaster`）、版式（`slideLayout`）、占位符继承关系与主题色/主题字体；或只修前几页，整册页脚/标题位置参差不齐。
-2. **排版越界与不可读压缩**：文字溢出文本框后靠无限压小字号硬塞，或在 4:3 旧稿迁 16:9 新模板时直接拉伸形状，导致图表纵横比变形、坐标轴和图例难以辨认。
-3. **导出链路黑箱与证据断链**：PPTX 导出 PDF 后出现字体静默替换、版面重排或图片丢失却无人察觉；页内主张、数字与图号缺乏指向原论文/原稿的逐页溯源，难以复核或继续编辑。
+在科研组会、学位答辩与学术会议准备中，“将论文或旧演示稿迁入指定学术 PPT 模板”是高频刚需，但通用 AI Agent 产出往往存在以下真实痛点：
+1. **母版、主题与版式失真**：把论文段落直接塞进空白页（Blank），破坏目标模板的 `slideMaster`、`slideLayout`、主题配色（`clrScheme` / `clrMap` / `clrMapOvr`）与机构 Logo/页眉页脚；或清理模板样例页时遗留断裂的 `<p14:sectionLst>` XML 引用导致 PowerPoint 报修复警告；在暗色会议模板或“暗色封面 + 亮色正文”混合模板上强行写死深色文字导致文字不可见。
+2. **排版越界、双项目符号与图表变形**：在原生占位符里硬拼 `"• "` 又未抑制母版 `<a:buChar>` 导致双圆点风险；双栏回退到单栏版式或 `Comparison`/`Picture with Caption` 版式时发生占位符重叠或残留空提示框；4:3 与 16:9 跨模板迁移时直接拉伸图片，同页多图 PDF 裁切互相覆盖，或高密度表格撑破行高遮挡题注。
+3. **导出链路黑箱与契约断链**：缺 `pymupdf` 时 `pdftoppm` 页数归零误报 `pdf_page_count_mismatch`；纯英文稿误报 CJK 字体替换；手工拼写 `result.json` 遗漏 `output_contract` 字段、误填假 `master_inheritance_verified: true` 或缺失逐页证据溯源。
 
-本题聚焦**模板真实套用、版式约束、字体颜色、图表等比适配、批量一致性与导出渲染闭环**，直击科研汇报进入真实学术流程的“最后一公里”。
+本题聚焦**模板真实套用、暗/亮主题对比度适配、版式约束、图表等比适配、批量一致性与导出渲染闭环**，打通学术汇报进入真实科研流程的“最后一公里”。
 
 ---
 
 ## 好作品
 
-本作品构建了面向 Harbor DeepSeek Harness（64 步 / 900 秒预算）的轻量化、高确定性 Skill —— **`academic-ppt-template-adapter`**。核心工程设计是将易出错的 OOXML 模板解析、几何排版、等比缩放与导出审计收进 **5 个职责单一、日志克制的 Python 脚本**，把论文主线提炼、页级主张与讲稿创作留给 Agent，审计阶段坚持**非阻塞建议式（Advisory）**反馈，绝不靠重门禁卡死执行预算。
+本作品构建了面向 Harbor DeepSeek Harness（64 步 / 900 秒预算）的轻量化、确定性 Skill —— **`academic-ppt-template-adapter`**。核心工程设计是将易出错的 OOXML 模板解析、暗/亮对比度计算、等比多图网格、内容加权表格、导出核查与契约组装收进 **6 个职责单一、日志克制、禁用字节码（`sys.dont_write_bytecode = True`）的 Python 脚本**，同时在 `SKILL.md` 中保留面向原生图表/局部增量修改的混合 `python-pptx` 原地编辑通道，审计阶段坚持**非阻塞建议式（Advisory）**反馈。
 
-### 核心流程（5 步闭环）
+### 核心流程（5 步闭环 / 6 个脚本）
 
 | 步骤 | 脚本 | 输入 | 输出与核心能力 |
 |---|---|---|---|
-| 1. 契约与环境探查 | `scripts/inspect_case.py` | `/input/case.json`, `task.md`, `/input` | 自动识别模板/起始稿/论文/图表、提取 `output_contract` 与页数/时长约束，探测 `soffice`/`pdftoppm`/`pdffonts`/`fc-list` 已安装中英文字体 |
-| 2. 多源材料剖析 | `scripts/inspect_materials.py` | 目标模板 `.pptx`、起始稿 `.pptx`、论文 `.pdf`、独立图表 | 解析目标模板 `slideMasters`/`slideLayouts`/占位符几何/主题 XML（`clrScheme`、`fontScheme`）；提取起始稿正文/表格/讲稿/图片（自动检出旧稿图表拉伸率）；按阅读顺序提取论文 `[pXX_bYYY]` 块定位与图表题注 |
-| 3. 真实模板构建 | `scripts/build_deck.py` | 目标模板 + `deck_spec.json` + `resources/layout_rules.json` | 直接基于 `Presentation(template_path)` 清除样例页并保留母版/版式/主题；优先写入原生占位符并安全维护 `xfrm` 几何；执行有底线的字号阶梯（正文 ≥ 12pt，拒绝压到不可读）；严格等比缩放居中图表（0% 失真）；统一页脚/页码/讲稿备注并输出 `build_manifest.json` |
-| 4. 导出渲染与字体核查 | `scripts/render_deck.py` | 生成的 `.pptx` | 通过隔离配置文件的无头 LibreOffice 导出 `.pdf` 并渲染逐页 `.png`；比对 PPTX 声明字体与 PDF 实际嵌入字体，显式记录字体替换与页数一致性（`render_report.json`） |
-| 5. 综合非阻塞体检 | `scripts/audit_output.py` | `.pptx`, 模板, 渲染 PNG, `render_report.json`, `result.json`, `case.json` | 联合核验母版继承率、越界/重叠/塌缩文本框、可读字号底线、图表失真度、跨页标题锚点一致性、空白页/边缘裁切/丢图像素指标及 `result.json` 溯源契约，输出逐页 `fix_hints` |
+| 1. 契约与环境探查 | `scripts/inspect_case.py` | `/input/case.json`, `task.md`, `slide-workorder.json`, `material.json`, `resources.yaml` | 递归定位 `artifacts/` 下的 `.pptx`/`.potx` 模板与起始稿（优先按文件名与叶键分类，避免 `case.inputs` 误判），兼容 list / dict / JSON Schema `properties`/`required` 等 `output_contract` 形态，输出 `case_brief.json` 与紧凑 `case_brief.md` |
+| 2. 多源材料剖析 | `scripts/inspect_materials.py` | `.pptx`/`.potx` 模板、起始稿、PDF/MD/TXT/JSON 材料、独立图表 | 解析主母版/版式几何、逐版式 `<p:bg>` + `p:clrMap`/`p:clrMapOvr` 暗/亮背景与机构 Logo/页眉页脚装饰框；递归抽取起始稿 `GROUP` 组合框、`PlaceholderPicture` 占位符图片与原生图表数值序列；按无重复分栏阅读顺序提取多论文 `[pXX_bYYY]` 定位、图表题注与表格（缺失 `pymupdf` 与 `pdftotext` 时优雅降级） |
+| 3. 真实模板构建 | `scripts/build_deck.py` | 目标 `.pptx`/`.potx` + `template_profile.json` + `deck_spec.json` + `layout_rules.json` | 清除样例页并同步清理 `<p14:sectionLst>` 悬空引用；逐版式自动满足 WCAG ≥ 4.5:1 对比度；写入 `<a:buNone/>` 抑制母版圆点并自动将 Unicode 上下标转为原生 OOXML `baseline` 移位；支持双栏回退防重叠、`Comparison` 与底部标题 `Picture with Caption` 精准映射、PDF `crop_bbox` 哈希防覆盖、面积最大化多图等比网格（0% 失真）、内容加权表格（按实际行高放置题注）与母版 Logo 避让页脚；亦支持原地混合 `python-pptx` 编辑通道 |
+| 4. 导出渲染与字体核查 | `scripts/render_deck.py` | 生成的 `.pptx` | 隔离配置无头 LibreOffice 导出 `.pdf` 并按数值序号渲染逐页 `.png`（无 `pymupdf` 时自动回退 `pdfinfo`/PNG 计数，重跑前清理旧产物）；仅按实际出现脚本（拉丁/CJK）核查 PDF 字体替换；缺 `soffice` 时诚实返回 `skipped_missing_soffice` |
+| 5a / 5c. 综合非阻塞体检 | `scripts/audit_output.py` | `.pptx`, 模板, 渲染 PNG, `render_report.json`, `result.json`, `case.json` | 联合核验母版与主题 XML 真实继承、`p:clrMapOvr` 对比度、`PlaceholderPicture` 失真、越界/重叠/塌缩框、独立文本溢出估算、中英文图号引用一致性、未完成占位符残留、中位背景采样 PNG 空白/边缘裁切/丢图检测及 `result.json` 契约完整性（拒绝缺失或空字段） |
+| 5b. 契约与日志组装 | `scripts/emit_result.py` | `case.json`, `case_brief.json`, `deck_spec.json`, `build_manifest.json`（或 `--pptx`）, `render_report.json`, `audit_report.json` | 先审计后组装 `/app/output/result.json`（从真实 `audit_report.json` 读取 `master_inheritance_verified`，未审计时诚实置 `null`；支持 `--extra-json`/`--contract-map`，对未映射契约键显式告警而不静默填 `[]`），并生成 `evidence_map.md` 与 `change_log.md` |
 
-### 适用条件与异常处理
-- **适用场景**：论文 PDF → 指定学术模板汇报 PPT；4:3 / 旧版 PPTX 演示稿 → 新版 16:9 / 机构母版模板迁移；中英文混排学术汇报。
-- **异常处理**：模板缺目标版式/占位符时自动降级到最接近的继承版式并在安全版心内补框（记入 `change_records`）；文本超容达 12pt 底线时发出 `overflow_warnings` 建议精简或拆页；图表文件缺失时以显式占位提示替代崩溃并记入 `uncertainty`；导出工具缺失时诚实标记 `skipped_missing_soffice`，不伪造导出结果。
+### 适用边界与已知限制
+- **适用场景**：论文 PDF / 多源文本材料 → 学术模板汇报 PPT；4:3 ↔ 16:9 演示稿跨模板迁移；暗色会议模板、混合暗色封面 + 亮色正文模板、`.potx` 母版模板；中英文与化学/物理方程混排汇报；或借助混合 `python-pptx` 通道进行原地局部修改并复用完整渲染/审计链路。
+- **已知限制**：主题配色与母版装饰框解析目前面向主母版（`slide_masters[0]`，多母版模板保存时保持原有母版完整，但颜色映射以主母版主题为基准）；`crop_bbox` 仅作用于 PDF 矢量图源（1-based `pdf_page`，单位 PDF points），对位图文件会记录 `crop_bbox_ignored_non_pdf`；缺失外部导出工具时诚实标为 `status: "partial"`、`pdf_path: null`，绝不伪造产物。
 
 ---
 
 ## 好效果
 
-> **说明**：正式三案例对比评测与白板分数由 Bohrium Harbor 平台在评测环境统一运行生成。以下仅为本地开发期基于**自建合成验证集**（非官方测试集）的实测对照与回归结果。
+> **说明**：正式三案例对比评测与白板分数由 Bohrium Harbor 平台在官方评测环境统一生成。以下仅为本地开发期基于**自建合成对抗验证集**（非官方隐藏测试集）的实测验证结果。
 
-在本地合成验证套件（Case A：含 37.5% 拉伸变形图表的旧 4:3 学术稿 + 2 页双栏合成论文 PDF → 16:9 学术母版模板；Case B：15 条超长文本压力测试 + 缺失图表 + 合成空白 PNG 故障注入）上的实测表现：
+在本地合成验证集（`local_tests/` 下 3 套测试脚本，覆盖核心迁移、暗色 `.potx` 模板、4:3 混合极简模板、组合框/`PlaceholderPicture`/原生图表、双栏与 `Comparison`/`Picture with Caption` 回退、同页 PDF 多裁切、12 行高密度表、JSON Schema 契约、`p:clrMapOvr`、无 `pymupdf`/`pdftotext` 降级与 Preflight 严检）上的实测结果：
 
-| 验证项 | 原始旧稿 / 压力故障状态 | 加载本 Skill 实测结果 |
+| 合成验证套件 | 实测覆盖点与注入故障 | XML / 脚本逻辑实测结果 |
 |---|---|---|
-| 母版与版式真实继承 | 4:3 旧模板、版式混杂 | **5/5 页**真实继承目标 16:9 模板母版与原生版式，自动清理模板样例页且保留完整主题 XML |
-| 图表等比适配 | 旧稿 `Fig. 1` 存在 **37.5%** 宽高比拉伸变形 | `inspect_materials.py` 检出失真，`build_deck.py` 重排后整册最大失真降至 **0.0%** |
-| 排版越界、重叠与塌缩保护 | Case B 注入 15 条超长文本与缺失图表 | Case A 终版 `audit_output.py` **0 错误 / 0 警告**；Case B 守住 **12.0pt** 字号底线并准确触发 `overflow_warnings` 与 `figure_missing` 记录 |
-| 视觉与故障检出 | Case B 注入空白渲染 PNG | `audit_output.py` 准确捕获 `near_blank_rendered_slide`（`ink_ratio=0.0000`）；Case A 5 页本地几何渲染预览经逐页人工目视确认无重叠、无截断 |
-| 讲稿与页级溯源 | 仅旧稿零散备注 | **5/5 页**完整保留/补齐讲稿备注，每页均含 `source_refs`，`result.json` 完整满足 `output_contract` |
+| **R1 核心迁移** (`test_suite.py`) | `artifacts/slide-workorder.json` + list `output_contract`；旧稿 `Fig. 1` 37.5% 拉伸；页眉条 + 左下角 Logo；同页 `bullets + table` 与双图自适应；`TBD` 占位符负向注入 | `inspect_case`/`inspect_materials` 100% 识别路径与装饰框；`build_deck` 5/5 页继承母版，0% 失真，XML 核验所有自定义圆点段落均含 `<a:buNone/>` 且 `CO₂`/`Ni-N₄` 已转为原生 OOXML `baseline` 移位；先审计后 `emit_result --audit` 确认 `master_inheritance_verified=true`；`audit_output` **0 错误 / 0 警告**；`TBD` 注入被准确拦截 |
+| **R2 对抗边界** (`test_round2_adversarial.py`) | 暗色 `#0F172A` `.potx` + `<p14:sectionLst>` 清理 + 篡改母版攻击 + 纯英文字体检查；4:3 混合暗封面/亮正文极简模板 + 7×5 密集表 + `3:1`/`1:1`/`2:3` 三图；`GROUP` + 原生图表 + 多源文本 + 低对比度（1.16:1）攻击 | `.potx` 无缝加载且 `<p14:sldId>` 残留为 **0**；暗/混合主题 **0 对比度警告**；母版篡改触发 `theme_inheritance_mismatch`；三图最大失真 **0.0%**；`GROUP`/图表/多源文本全部完整抽取；低对比度准确检出 |
+| **R3 专项回归与 Preflight** (`test_round3_preflight.py`) | `two_column` 回退 `Title and Content` / `Comparison` 防重叠与防漏空框；`PlaceholderPicture` 抽取与审计；同页双 `crop_bbox` 哈希防覆盖；`headers/rows: null` 与 12 行高密度表题注防重叠；`p:clrMapOvr` 暗色版式；`Picture with Caption` 底部标题；CJK `图1`/`表2` 正则；`case.inputs` 分类；JSON Schema `properties` 与 `--extra-json`/`--contract-map` 及空契约字段拦截；`emit_result --pptx` 无 manifest 混合模式；`pdftoppm` 无 `pymupdf` 页数回退；`pdftotext` 缺失降级；Harbor 文本白名单与 12/12 CLI 参数对齐 | **全部回归断言 100% 通过**；Harbor Preflight 严检通过（13 个 UTF-8 纯文本文件，0 `__pycache__`/`.pyc`/禁止后缀/密钥） |
 
-*环境边界说明*：本地 Windows 验证主机未安装 LibreOffice（`soffice`），`render_deck.py` 已验证在缺失 `soffice` 时诚实返回 `skipped_missing_soffice` 而不伪造 PDF；Linux Harbor 容器预装 `office-renderer` 后将自动启用完整的 `soffice -> PDF -> pdffonts/pymupdf -> PNG` 导出闭环。
+### 环境边界与未验证项声明（Honesty Boundary）
+- **本地 Windows 环境无 LibreOffice（`soffice`）与 `pdftoppm`**：`render_deck.py` 已实测诚实降级为 `skipped_missing_soffice`，`emit_result.py` 诚实标为 `status: "partial"` 且 `pdf_path: null`（无 `pymupdf` 时的 `pdftoppm` 页数回退路径经单元测试模拟验证）。
+- **本地预览 PNG 的真实性质**：开发期在 `local_tests/` 中逐页目视检查的 12 页预览图（R1 5 页 + R2A 3 页 + R2B 4 页）由测试脚本自带的**纯 Python Windows Pillow 几何模拟渲染器**（`render_accurate_preview`，加载本机 `msyh.ttc`）生成，仅用于核查几何框位、重叠、留白、图表比例与色彩对比度。**真实的 Linux LibreOffice `soffice -> PDF -> PNG` 渲染效果、LibreOffice 对 `<a:buNone/>` 双圆点抑制的实际渲染、以及 Linux 容器字体回退/缺字豆腐块表现未在本地实机验证**，将在 Harbor Linux `office-renderer` 容器中自动启用闭环核验。
