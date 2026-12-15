@@ -10,9 +10,28 @@
     "sheet_name": { "type": ["string", "null"] },
     "encoding": { "type": ["string", "null"] },
     "delimiter": { "type": ["string", "null"] },
+    "header_row": { "type": ["integer", "null"], "description": "1-based explicit header row line number." },
+    "skip_rows": { "type": "integer", "default": 0, "description": "Number of leading rows to skip before header." },
+    "combine_header_rows": {
+      "type": ["array", "null"],
+      "items": { "type": "integer" },
+      "description": "Optional list of 1-based row numbers to merge into composite headers."
+    },
+    "units_row": { "type": ["integer", "null"], "description": "1-based row number containing per-column units." },
+    "drop_footer_patterns": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Regex patterns matching non-data footnote/source rows (logged in dropped_rows, never silent)."
+    },
     "output_path": { "type": "string", "default": "/app/output/cleaned_table.csv" },
+    "output_column_order": {
+      "type": ["array", "null"],
+      "items": { "type": "string" },
+      "description": "Optional exact column ordering for the cleaned CSV."
+    },
     "column_renames": {
       "type": "object",
+      "description": "Applied FIRST before all other rule blocks. Every other column reference (date_columns, missing_semantics, unit_conversions, qc_rules, primary_keys, duplicate_policy, output_column_order) MUST use post-rename header names.",
       "additionalProperties": { "type": "string" }
     },
     "primary_keys": {
@@ -24,29 +43,55 @@
       "properties": {
         "normalize_unicode_nfkc": { "type": "boolean", "default": true },
         "strip_invisible_chars": { "type": "boolean", "default": true },
+        "normalize_minus": { "type": "boolean", "default": true },
+        "fix_mojibake": { "type": "boolean", "default": true },
         "strip_thousand_sep": { "type": "boolean", "default": true },
+        "decimal_comma": { "type": "boolean", "default": false },
         "normalize_scientific": { "type": "boolean", "default": true },
         "date_columns": { "type": "array", "items": { "type": "string" } },
-        "target_date_format": { "type": "string", "default": "%Y-%m-%d" }
+        "input_date_formats": { "type": "array", "items": { "type": "string" } },
+        "target_date_format": { "type": "string", "default": "%Y-%m-%d" },
+        "target_timezone": { "type": ["string", "null"], "description": "Optional target timezone such as 'UTC' or '+08:00'." },
+        "parse_excel_serial_dates": { "type": "boolean", "default": false }
       }
     },
     "missing_semantics": {
       "type": "object",
       "properties": {
+        "use_default_tokens": { "type": "boolean", "default": true },
         "token_map": {
           "type": "object",
-          "description": "Map raw missing/censor tokens (case-insensitive) to semantic category: unmeasured | below_lod | not_applicable | missing_entry | invalid_token",
+          "description": "Global map of raw missing/censor tokens (case-insensitive) to semantic category: unmeasured | below_lod | above_uloq | not_applicable | missing_entry | invalid_token",
           "additionalProperties": { "type": "string" }
+        },
+        "column_token_map": {
+          "type": "object",
+          "description": "Per-column sentinel token overrides (e.g. only treat '-999' as missing in specific metric columns).",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": { "type": "string" }
+          }
+        },
+        "apply_to_columns": {
+          "type": ["array", "null"],
+          "items": { "type": "string" },
+          "description": "Optional allowlist of columns where missing-token replacement applies."
+        },
+        "exclude_columns": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Columns exempt from missing-token replacement (e.g. Element containing 'Na', Treatment containing 'None')."
         },
         "keep_raw_in_value": { "type": "boolean", "default": false },
         "standardized_blank_for_missing": { "type": "string", "default": "" },
+        "emit_flag_columns": { "type": "boolean", "default": false },
         "emit_flag_column_suffix": { "type": "string", "default": "__qc_flag" },
         "preserve_zero_literal": { "type": "boolean", "default": true }
       }
     },
     "unit_conversions": {
       "type": "object",
-      "description": "Per-column reversible unit normalization using Decimal arithmetic.",
+      "description": "Per-column reversible unit normalization using Decimal arithmetic (supports multiplicative and affine temperature conversions). Unit resolution precedence: inline unit > unit_column > source_unit > units_row. Set source_unit whenever unitless/zero cells exist; cross-dimension molar-mass conversions require an explicit factor.",
       "additionalProperties": {
         "type": "object",
         "required": ["target_unit"],
@@ -54,26 +99,36 @@
           "source_unit": { "type": ["string", "null"] },
           "target_unit": { "type": "string" },
           "factor": { "type": ["string", "number", "null"] },
-          "offset": { "type": ["string", "number"], "default": "0" },
+          "offset": { "type": ["string", "number", "null"] },
           "extract_inline_unit": { "type": "boolean", "default": true },
           "inline_unit_factors": {
             "type": "object",
             "additionalProperties": { "type": ["string", "number"] }
           },
           "precision_digits": { "type": ["integer", "null"] },
-          "unit_column": { "type": ["string", "null"] }
+          "unit_column": { "type": ["string", "null"] },
+          "update_unit_column": { "type": "boolean", "default": true }
         }
       }
     },
     "qc_rules": {
       "type": "object",
-      "description": "Per-metric QC physical/validity limits. Default action is flag_only so extreme true values are never silently lost.",
+      "description": "Per-metric QC physical/validity limits and optional advisory distribution diagnostics. Default action is flag_only so extreme true values are never silently lost.",
       "additionalProperties": {
         "type": "object",
         "properties": {
           "min": { "type": ["number", "null"] },
           "max": { "type": ["number", "null"] },
           "allow_zero": { "type": "boolean", "default": true },
+          "allowed_values": { "type": ["array", "null"], "items": { "type": "string" } },
+          "regex": { "type": ["string", "null"] },
+          "required": { "type": "boolean", "default": false },
+          "distribution_method": {
+            "type": "string",
+            "enum": ["none", "iqr", "mad"],
+            "default": "none"
+          },
+          "distribution_threshold": { "type": ["number", "null"] },
           "action": {
             "type": "string",
             "enum": ["flag_only", "nullify_with_audit", "cap_with_audit"],
@@ -99,8 +154,13 @@
         },
         "tie_breaker": {
           "type": "string",
-          "enum": ["keep_most_complete", "keep_first", "keep_latest_timestamp", "flag_conflict"],
+          "enum": ["keep_most_complete", "keep_first", "keep_last", "keep_latest_timestamp", "flag_conflict"],
           "default": "keep_most_complete"
+        },
+        "on_conflict": {
+          "type": "string",
+          "enum": ["apply_tie_breaker", "keep_all_and_flag"],
+          "default": "apply_tie_breaker"
         },
         "timestamp_column": { "type": ["string", "null"] }
       }
