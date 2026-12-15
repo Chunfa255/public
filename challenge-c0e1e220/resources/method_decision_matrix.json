@@ -14,7 +14,7 @@
       "zero_variance_guard": "If any group has std == 0, flag zero_variance_group; avoid NaN division in parametric pooled-variance tests and report nonparametric/exact limits honestly."
     },
     "contingency_expected_counts": {
-      "rule": "Use Pearson chi-square only when all expected counts >= 1 and >= 80% of cells have expected count >= 5 (all >= 5 for 2x2). Otherwise use Fisher's exact test (2x2) or flag sparse contingency table."
+      "rule": "Use Pearson chi-square only when all expected counts >= 1 and >= 80% of cells have expected count >= 5 (all >= 5 for 2x2). Otherwise use Fisher's exact test (2x2) or deterministic Monte Carlo permutation exact chi-square test (r x c with seed=42)."
     }
   },
   "test_selection": {
@@ -67,8 +67,8 @@
       },
       "non_normal": {
         "primary_test": "Kruskal-Wallis H",
-        "post_hoc": "Pairwise Mann-Whitney/Dunn with Holm-Bonferroni & BH-FDR",
-        "effect_sizes": ["epsilon_squared"],
+        "post_hoc": "Tie-corrected Dunn's test & pairwise Mann-Whitney with Holm-Bonferroni & BH-FDR",
+        "effect_sizes": ["epsilon_squared_kw", "omega_squared"],
         "robustness_check": "Welch's ANOVA"
       }
     },
@@ -88,8 +88,8 @@
     },
     "regression": {
       "continuous_outcome": {
-        "primary_test": "OLS linear regression (switch SE to HC3 if Breusch-Pagan p < 0.05)",
-        "diagnostics": ["residual_shapiro", "breusch_pagan_heteroscedasticity", "vif_multicollinearity", "cooks_distance_4_over_n"],
+        "primary_test": "OLS linear regression (switch SE to HC3 if Breusch-Pagan p < 0.05; fall back to HC1 if rank-deficient or max leverage >= 0.9999)",
+        "diagnostics": ["residual_shapiro", "breusch_pagan_heteroscedasticity", "durbin_watson", "vif_multicollinearity", "condition_number_rank", "cooks_distance_4_over_n"],
         "effect_sizes": ["r_squared", "adj_r_squared", "standardized_beta"]
       }
     },
@@ -101,6 +101,10 @@
       "small_expected_2x2": {
         "primary_test": "Fisher's exact test",
         "effect_sizes": ["odds_ratio", "risk_difference", "cramers_v"]
+      },
+      "sparse_r_by_c": {
+        "primary_test": "Monte Carlo permutation exact chi-square test (2000 permutations, seed=42)",
+        "effect_sizes": ["cramers_v", "cramers_v_bias_corrected"]
       }
     }
   },
@@ -111,9 +115,11 @@
   },
   "chart_selection": {
     "group_comparison": "Box plot + jittered individual points + mean +/- 95% CI marker, showing n per group and physical units.",
+    "paired_comparison": "Paired before-after slope trajectories + paired difference histogram with zero line and mean difference.",
     "distribution_diagnostics": "Histogram + KDE side-by-side with normal Q-Q plot.",
-    "correlation_or_regression": "Scatter plot with OLS line + 95% CI band (and residual plot if regression).",
-    "effect_sizes": "Horizontal forest plot of standardized or raw effect estimates with 95% CI bars and zero-effect line."
+    "correlation_or_regression": "Scatter plot with OLS line + 95% CI band (and Residuals vs Fitted + Residual Q-Q plot for regression).",
+    "contingency": "Stacked row-proportion bar chart with observed cell counts and primary test annotation.",
+    "effect_sizes": "Horizontal forest plot of standardized effect estimates with 95% CI bars and zero-effect line."
   },
   "interpretation_guardrails": [
     "Never equate p < 0.05 with 'proves efficacy' or 'large practical effect'; always separate statistical significance from practical magnitude using effect sizes and CIs.",

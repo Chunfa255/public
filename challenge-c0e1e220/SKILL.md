@@ -29,7 +29,9 @@ mkdir -p /app/work/cleaned /app/output/figures
 ```
 Keep intermediate artifacts in `/app/work` and final deliverables (including `/app/output/result.json`, reproducible tables/code/logs, and PNG figures) in `/app/output`.
 
-## Mandatory 5-Step Workflow
+## 5-Step Workflow
+
+*(Steps 1–3 and 5 form the core reproducible backbone; Step 4 figures may be omitted if unrequested, and custom logged Python transforms/models may supplement `run_stats.py` when `/input/task.md` asks for specialized models.)*
 
 ### Step 1: Inspect Case, Data Dictionary & SQLite Schema
 ```bash
@@ -48,22 +50,31 @@ python3 "$SKILL_DIR/scripts/profile_and_clean.py" \
   --dedup auto --out-dir /app/work/cleaned --prefix primary
 ```
 Review `/app/work/cleaned/primary_profile.json`:
-- Verify missing sentinel counts, mixed units, non-numeric tokens, zero-variance/small-$n$ flags, exact vs. ID duplicates, and IQR/MAD outlier rows.
-- Notice three saved views: `primary_clean.csv` (primary), `primary_no_outliers.csv` (outlier sensitivity), and `primary_dedup_exact.csv` (exact-duplicate sensitivity).
-- If mixed units are detected (e.g., `mg` vs `μg`), convert them explicitly using a logged Python transform before Step 3, or flag the ambiguity in `uncertainty` if conversion is unsupported.
+- Verify missing sentinel counts, datetime vs. numeric types, mixed units, non-numeric tokens, zero-variance/small-$n$ flags, exact vs. ID duplicates (including conflicting ID keys), and IQR/MAD outlier rows.
+- Three saved views are emitted: `primary_clean.csv` (primary), `primary_no_outliers.csv` (outlier sensitivity), and `primary_dedup_exact.csv` (exact-duplicate sensitivity). Low-cardinality FK columns (e.g., `species_id`) are not auto-deduped as record IDs.
+- **Protected ID/group labels**: Columns in `--group-cols` / `--id-cols` (or `--preserve-tokens-cols`) bypass unit/numeric coercion and preserve literal labels such as `"None"`, `"NA"`, `"ND"`, `"1A"`, `"1B"` by default so control groups are never silently dropped (pass `--blank-group-missing-tokens` only if those tokens genuinely denote missing).
+- **Mixed-unit columns**: When mixed units are detected (e.g., `mg` vs `ug`), `profile_and_clean.py` prints `MIXED_UNITS_DETECTED`, preserves per-row units in `<col>__unit` (and original strings in `primary_raw_snapshot.csv`), and skips outlier flagging on that column. Harmonize units explicitly from `<col>__unit` or `primary_raw_snapshot.csv` via a logged Python transform before Step 3, or exclude the column from inference and disclose the ambiguity in `uncertainty`.
 
 ### Step 3: Run Deterministic Statistical Engine
-Create a concise declarative `/app/work/analysis_spec.json` matching the exact research questions in `/input/task.md` (supported `type`: `describe`, `compare_groups`, `paired_compare`, `correlate`, `regress`, `contingency`, `one_sample`; include `units` and `sensitivity_variants`), or use `--auto` for exploratory profiling:
+Create a concise declarative `/app/work/analysis_spec.json` matching the research questions in `/input/task.md` (include `"units": {"col": "unit"}` and `"analyses": [...]`), or pass `--auto` for exploratory profiling:
+- `{"name": "d1", "type": "describe", "columns": [...], "group": "grp"}`
+- `{"name": "g1", "type": "compare_groups", "target": "y", "group": "grp"}`
+- `{"name": "p1", "type": "paired_compare", "col_a": "post", "col_b": "pre"}` (or long format: `"target": "y", "group": "time", "id_col": "subj_id", "level_a": "post", "level_b": "pre"`)
+- `{"name": "c1", "type": "correlate", "pairs": [["x1", "y1"], ["x2", "y2"]]}`
+- `{"name": "r1", "type": "regress", "target": "y", "predictors": ["x1", "x2"]}`
+- `{"name": "t1", "type": "contingency", "col_a": "arm", "col_b": "outcome"}`
+- `{"name": "o1", "type": "one_sample", "target": "y", "mu0": 0.0}`
 ```bash
 python3 "$SKILL_DIR/scripts/run_stats.py" \
   --data /app/work/cleaned/primary_clean.csv \
   --spec /app/work/analysis_spec.json \
   --sensitivity-data no_outliers=/app/work/cleaned/primary_no_outliers.csv \
+  --sensitivity-data dedup_exact=/app/work/cleaned/primary_dedup_exact.csv \
   --seed 42 \
   --out-json /app/work/stats_results.json \
   --out-md /app/work/stats_summary.md
 ```
-Consult `$SKILL_DIR/resources/method_decision_matrix.json` when interpreting assumptions, multiplicity adjustments (`p_raw`, `p_holm`, `p_bh_fdr`), robustness agreement, and sensitivity results.
+Consult `$SKILL_DIR/resources/method_decision_matrix.json` when interpreting assumptions, multiplicity adjustments (`p_dunn_holm`, `p_games_howell`, `p_tukey_hsd`, `p_mw_holm`, `p_bh_fdr`), parametric vs. nonparametric agreement, and sensitivity effect-size/direction stability.
 
 ### Step 4: Generate Publication-Grade Diagnostic & Result Figures
 ```bash
@@ -76,15 +87,15 @@ python3 "$SKILL_DIR/scripts/make_figures.py" \
 Check `/app/work/figure_audit.json` for any blank/overlap warnings; keep only relevant, clean 300 DPI figures in `/app/output/figures/`.
 
 ### Step 5: Assemble Deliverables & Advisory Audit
-Write `/app/output/result.json` early (then refine if needed) plus a reproducible report/log (e.g., `/app/output/analysis_report.md` and copy of `/app/work/cleaned/primary_cleaning_rules.json` + `/app/work/stats_results.json`). Ensure `/app/output/result.json` contains:
+Write a valid `/app/output/result.json` early (and always before request 45 so the 64-request budget never leaves empty outputs), then refine. Copy reproducibility artifacts (e.g., `/app/output/analysis_report.md`, cleaning rules, `stats_results.json`) into `/app/output/` as requested by `/input/task.md`. Ensure `/app/output/result.json` contains:
 1. Exact `case_id` and **every** root field declared in `output_contract`.
 2. Provenance & honesty envelope:
    - `status`: `"completed"` | `"partial"` | `"unanswerable"` | `"failed"`
    - `sources`: file paths, SQLite table/query, SHA256 hashes, data dictionary citations
-   - `uncertainty`: missing units, small-$n$/zero-variance warnings, assumption violations, sensitivity discrepancies, human confirmation items
+   - `uncertainty`: missing/mixed units, small-$n$/zero-variance warnings, collinearity/leverage/assumption violations, sensitivity discrepancies, human confirmation items
    - `change_records`: cleaning rules, sentinel standardization, dedup/outlier handling, unit conversions
    - `reproducibility`: Python/package versions, `seed: 42`, commands/script versions
-3. Run the non-blocking advisory auditor and fix any reported `errors` (and relevant `warnings`):
+3. Run the non-blocking advisory auditor (optionally passing `--report /app/output/analysis_report.md`) and fix any reported `errors` (and relevant `warnings`):
 ```bash
 python3 "$SKILL_DIR/scripts/audit_output.py" \
   --result /app/output/result.json \
@@ -95,5 +106,5 @@ python3 "$SKILL_DIR/scripts/audit_output.py" \
 
 ## Boundaries & Honesty Guardrails
 - **Out of scope**: Do not fabricate experiment designs, a priori sample-size power plans, or manuscript prose outside the requested statistical interpretation.
-- **No overclaiming**: Never write "$p < 0.05$ proves efficacy" or "$p \ge 0.05$ proves no difference". Always report statistic, `df`, exact `p` (and `p_adj`), effect size, 95% CI, unit, and practical context.
-- **Graceful failure**: For $n < 3$, zero variance, sparse contingency cells, missing unit definitions, or failed DB queries, state the exact statistical limit and required human confirmation.
+- **No overclaiming**: Never write "$p < 0.05$ proves efficacy/causation" or "$p \ge 0.05$ proves no difference". Distinguish statistical significance from practical importance, avoid causal claims from observational data, and always pair statistic, `df`, exact `p` (`p_adj` + family size `m`), effect size, 95% CI (for population parameter precision, not individual observation range), and physical units.
+- **Graceful failure**: For $n < 3$, zero variance, sparse contingency cells, missing/mixed unit definitions, or failed DB queries, state the exact statistical limit and required human confirmation.

@@ -25,11 +25,11 @@
 
 | 阶段 | 文件 | 核心职责 |
 | :--- | :--- | :--- |
-| Step 1 | `scripts/inspect_case.py` | 实读 `/input/case.json` 与 `/input/task.md`，抽取 `case_id`、`output_contract`、文件 SHA256、环境依赖版本；对 SQLite 自动执行 `sqlite_master`、`PRAGMA table_info`、`typeof(col)` 混合存储类型检测与元数据/数据字典表预览。 |
-| Step 2 | `scripts/profile_and_clean.py` | 非破坏留痕体检与清洗：识别缺失哨兵、嵌入式单位与混合单位冲突、区分 ID 重复与无 ID 全行重复、并行输出 Tukey IQR + Modified-Z (MAD) 异常值标记；保留原始快照并同步输出 `clean`、`no_outliers`、`dedup_exact` 三套敏感性视图。 |
-| Step 3 | `scripts/run_stats.py` | 固定随机种子（默认 `seed=42`）的确定性统计引擎：描述统计、前提假设诊断（含大样本 $n>300$ Shapiro 过敏提示与 Brown-Forsythe 方差齐性）、自动选法与参数/非参数双轨交叉核验（Student/Welch $t$、Mann-Whitney U、配对 $t$/Wilcoxon、One-way/Welch ANOVA + Tukey/Games-Howell、Kruskal-Wallis + Holm/BH-FDR、Pearson/Spearman/Kendall、OLS + BP 异方差自动切换 HC3/VIF/Cook's $D$、$\chi^2$/Fisher 精确检验）、匹配效应量（Hedges' $g$、Cliff's $\delta$/rank-biserial $r$、Hodges-Lehmann、$\omega^2$/$\eta^2$/$\epsilon^2$、Cramér's $V$、OR）及 95% CI 与自动敏感性对照。 |
-| Step 4 | `scripts/make_figures.py` | 生成 300 DPI 科研级 PNG 诊断与结果图（组间箱线+散点+均值±95% CI、分布与 Q-Q 图、散点+OLS+95% CI 带、效应量森林图），内置非阻塞版面自检（尺寸、非空白率、可见文本碰撞检查）。 |
-| Step 5 | `scripts/audit_output.py` | 非阻塞建议式（Advisory）审计：核查 `case_id`、`output_contract` 全字段、`status`/`sources`/`uncertainty`/`change_records` 完整性、NaN/占位符排查及反模式表述预警（如“证明有效”“个体取值范围”）。 |
+| Step 1 | `scripts/inspect_case.py` | 实读 `/input/case.json`（递归兼容 `required_fields`/`required`/`fields`（列表或字典）/`properties`/`schema` 并分离 `required_files`）、`/input/task.md` 与 `environment/resources.yaml` 预览，抽取 `case_id`、`output_contract`、文件 SHA256、环境依赖版本；对 CSV/TSV 支持多编码（UTF-8/GB18030/Latin-1）与分隔符探测，对 SQLite 自动执行 `sqlite_master`、`PRAGMA table_info`、`typeof(col)` 混合存储类型检测与元数据/数据字典表预览。 |
+| Step 2 | `scripts/profile_and_clean.py` | 非破坏留痕体检与清洗：识别缺失哨兵（含 `pd.NA`/`pd.NaT`，避免误伤连续大值区间内的合法 `9999`，并默认保护 `--group-cols`/`--id-cols` 中的 `"None"`/`"NA"`/`"ND"` 组标签与 `"1A"`/`"1B"` 字母数字编码）、日期时间列、嵌入式单位与混合单位冲突（自动保留 `<col>__unit` 伴生单位列并跳过混量纲异常值误判）、区分主键 ID 重复/冲突 ID 重复与低基数外键（如 `species_id`）及无 ID 全行重复、并行输出 Tukey IQR + Modified-Z (MAD) 异常值标记（JSON 索引示例保留前 50 项，计数与 `no_outliers.csv` 保持全量不截断）；保留原始快照并同步输出 `clean`、`no_outliers`、`dedup_exact` 三套敏感性视图。 |
+| Step 3 | `scripts/run_stats.py` | 固定随机种子（默认 `seed=42`）的确定性统计引擎：描述统计（$n=1$ 诚实输出 `sd=se=mean_ci95=null`）、前提假设与结值诊断（含 $n>5000$ D'Agostino-Pearson + 5000 抽样 Shapiro、大样本 $n>300$ Shapiro 过敏提示与 Brown-Forsythe + Bartlett 方差齐性）、自动选法与参数/非参数双轨交叉核验（Student/Welch $t$、Mann-Whitney U、宽表及长表 ID 对齐配对 $t$/Wilcoxon、One-way/Welch ANOVA + Tukey/Games-Howell、Kruskal-Wallis + 结值校正 Dunn 事后检验 + Holm/BH-FDR、Pearson/Spearman/Kendall、OLS + 自动分类编码/重复与零方差剔除/多重共线性与高杠杆 HC3→HC1 回退/Durbin-Watson/VIF/Cook's $D$、$\chi^2$/Fisher 精确检验/稀疏 $r \times c$ Monte Carlo 置换精确检验、单样本检验）、匹配效应量及 95% CI 与同口径效应量/方向一致性的自动敏感性对照（自动跳过与主集逐字节一致的冗余变体）。 |
+| Step 4 | `scripts/make_figures.py` | 生成 300 DPI 科研级 PNG 诊断与结果图（组间箱线+散点+均值±95% CI、分布与 Q-Q 图、散点+OLS+95% CI 带、回归残差+Q-Q 诊断图、配对轨迹+差值分布图、列联表比例堆叠柱状图、效应量森林图），内置非阻塞版面自检（尺寸、非空白率、可见文本碰撞检查）。 |
+| Step 5 | `scripts/audit_output.py` | 非阻塞建议式（Advisory）审计：核查 `case_id`、`output_contract` 全字段与 `required_files`、`status`/`sources`/`uncertainty`/`change_records` 完整性、绝对/相对产物路径、与 `stats_results.json` 的数值回填一致性、基于 `json.loads(..., parse_constant=...)` 的真非有限数值常量检测（不误报字符串中的 `"NaN"` 日志）及否定语境感知的反模式表述预警。 |
 
 配套文本资源：
 - `SKILL.md`：精简清晰的 5 步执行手册与诚实/边界规范；
@@ -42,18 +42,21 @@
 
 ---
 
-## 三、好效果（本地端到端多场景实测验证）
+## 三、好效果（本地端到端与红蓝对抗多场景实测验证）
 
-*(以下均为本地独立测试夹具上的真实执行记录，非平台隐藏正式案例或官方榜单成绩；正式对照增益由平台在 3 个固定隐藏案例上统一盲测生成。)*
+*(以下均为本地独立测试套件 `local_tests/test_suite.py`（共 9 组测试场景，通过 `python -B` 实际执行）上的真实记录，非平台隐藏正式案例或官方榜单成绩；正式对照增益由平台在 3 个固定隐藏案例上统一盲测生成。)*
 
-1. **场景 1 — SQLite 脏数据 + 3 组比较 + 相关性（基于 178 行 UCI Wine 注入脏数据构造的 181 行 SQLite 库）**：
-   - `inspect_case.py` 准确识别 `data_dictionary` 元数据表及 `wine_measurements` 中的 SQLite 混合存储类型问题（`issues=2`）；
-   - `profile_and_clean.py` 自动去重 3 条 `sample_id` 重复记录（`181 → 178`），定位 `alcohol` 2 个缺失哨兵（`"NA"`, `-999`）及 1 条带单位字符串（`"13.45 %vol"`），保留主集中的 11 行异常值并自动生成 `no_outliers` 敏感性视图；
-   - `run_stats.py` 检测到异常值破坏正态性后自动选用 Kruskal-Wallis $H$ + Holm/BH-FDR 事后校正，同时给出 $\omega^2$ / $\epsilon^2$ 与 Bootstrap 95% CI，敏感性分析自动验证剔除异常值后结论方向与显著性一致；相关性分析同步揭示异常值如何将 Pearson $r$ 拉低至 `0.213` 而 Spearman $\rho$ 维持稳健 `0.605`；
-   - `make_figures.py` 生成 6 张 300 DPI PNG 图表且版面自检 `all_passed=True`（经目视核查无文字重叠与截断）；`audit_output.py` 返回 `passed=True, errors=0, warnings=0`。
-2. **场景 2 — 大样本（1,030 行）异方差回归 + 配对比较 + 复现性核验**：
-   - Breusch-Pagan 检验自动触发 `HC3_heteroscedasticity_robust` 稳健标准误，并完整输出 VIF、残差正态性与 Cook's $D$ 强影响点计数；
-   - 相同 `--seed 42` 两次独立运行产出 JSON 的 SHA256 **逐字节完全一致**，验证确定性可复算。
-3. **场景 3 — 极端边界与异常输入压力测试**：
-   - 损坏 SQLite 文件被优雅标记为 `status="db_error"` 而非崩溃；混合单位（`mg` vs `ug`）、60% 高缺失率与零方差列均触发显式告警；稀疏 2×2 列联表（期望频数 `< 5`）自动切换至 Fisher 精确检验，全量输出零 `NaN`/`Infinity` 非法字面量。
-4. **提交包 Preflight 合规检查**：全包纯 UTF-8 文本文件（11 个文件，总计约 142 KB，远低于 50 文件 / 2 MB 限制），零二进制文件、零非白名单裸数据后缀、零凭证泄露。
+1. **场景 1 — SQLite 脏数据 + 3 组比较 + 多对相关性（基于 178 行 UCI Wine 注入脏数据构造的 181 行 SQLite 库）**：
+   - `inspect_case.py` 准确识别 `data_dictionary` 元数据表及混合 SQLite 存储类型问题；`profile_and_clean.py` 去重 3 条 `sample_id` 重复记录（`181 → 178`），定位缺失哨兵与嵌入式单位并保留异常值于主集；
+   - `run_stats.py` 检测到异常值破坏正态性后自动选用 Kruskal-Wallis $H$ + 结值校正 Dunn 事后检验（含 Holm / BH-FDR）与 Games-Howell 对照，并对全部相关对输出含效应量与方向一致性的 `no_outliers` 敏感性对照；
+   - `make_figures.py` 产出 300 DPI PNG 且 `all_passed=True`（经目视核查无重叠与截断）；`audit_output.py` 验证否定式免责表述零误报及数值回填命中，返回 `passed=True, errors=0, warnings=0`。
+2. **场景 2 — 大样本（1,030 行）异方差回归 + 配对比较 + 单样本检验 + 复现性核验**：
+   - Breusch-Pagan 自动切换至 `HC3_heteroscedasticity_robust`，输出 VIF、Durbin-Watson、Cook's $D$、回归残差/Q-Q 诊断图及配对轨迹图；同种子（`--seed 42`）两次运行产出 JSON 的 SHA256 **逐字节完全一致**。
+3. **场景 3 — 契约 Schema 与反模式护栏验证**：
+   - 验证 JSON Schema 风格 `output_contract` 解析、占位符硬报错、裸 $p$ 值缺效应量预警、未否定过声明（`proves efficacy` / `证明有效`）捕获与合法否定式免责表述零误报。
+4. **场景 4–6 — 极端统计边界与数据清洗陷阱压测**：
+   - 覆盖 $n < 3$（含 $n=3$ Fisher-$z$ CI 返回 `null` 而非零宽假区间）、同值/异值零方差组（`Hedges' g = null`、3 组全相同不触发 `kruskal ValueError`）、高结值（Likert 1–3）Dunn 校正、非均衡异方差正态 3 组自动选 Welch ANOVA + Games-Howell、完全共线性 + 常量预测变量 + 分类因子 + 高杠杆异常点 OLS（含经典同方差 OLS 修复 Pandas Series 索引问题）、长表 `subject_id` 配对对齐（含脱落与重复单元格标记）、稀疏 $3 \times 3$ 列联表确定性 Monte Carlo 置换精确检验（2000 次置换同种子 SHA256 一致）、低基数外键（`species_id`）防误去重、ISO 日期防误判带单位数值、分号 UTF-8-BOM 编码、冲突 ID 重复告警、>50 异常行全量不截断敏感性视图、损坏 SQLite 优雅降级及数值回填失配预警。
+5. **场景 7–9 — 预算防冗余、CLI 一致性、EGM 边界回归与 Preflight 合规检查**：
+   - 验证与主集逐字节相同的敏感性文件自动跳过（`identical_to_primary_skipped`）、缺失敏感性文件优雅记录不崩溃、正文出现普通英文单词 `"placeholder"` 或清洗日志中 `"coerced to NaN"` 不误报、真实非有限 JSON 常量报错、5 个脚本全部 CLI 参数与 `SKILL.md` / `minimal_example.md` 100% 匹配；
+   - 专项回归覆盖混单位 `<col>__unit` 保留并跳过混量纲异常值、字典型 `output_contract.fields` / 嵌套 `schema` / `required_files` 解析、`--group-cols`/`--id-cols` 保护 `"None"`/`"NA"`/`"ND"` 组标签与 `"1A"`/`"1B"` 编码、`pd.NA`/`pd.NaT` 识别、空表 SQLite 优雅报错、配对长表 `level_b=0` 零值不丢失、敏感性分析同口径效应量对照、$n=1$ 描述统计 `sd/se/ci=null`、OLS 重复/目标/名为 `const`/非 RangeIndex 预测变量防御、`n>5000` D'Agostino-Pearson 与 Bartlett 齐性检验；
+   - 全包 11 个纯 UTF-8 文本文件（远低于 50 文件 / 2 MB 限制），零二进制/非白名单后缀、零 `__pycache__`/`.pyc`、零凭证泄露。

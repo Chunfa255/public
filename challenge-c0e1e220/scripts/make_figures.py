@@ -7,8 +7,12 @@ import argparse
 import json
 import math
 import re
+import sys
+import textwrap
 from pathlib import Path
 from typing import Any
+
+sys.dont_write_bytecode = True
 
 import matplotlib
 matplotlib.use("Agg")
@@ -127,6 +131,13 @@ def check_figure_layout(fig: plt.Figure, png_path: Path) -> dict[str, Any]:
     }
 
 
+def _group_sort_key(val: str) -> tuple[int, float | str]:
+    try:
+        return (0, float(val))
+    except Exception:
+        return (1, val)
+
+
 def plot_group_comparison(df: pd.DataFrame, analysis: dict[str, Any], out_dir: Path, seed: int) -> dict[str, Any] | None:
     target, group = analysis.get("target"), analysis.get("group")
     if not target or not group or target not in df.columns or group not in df.columns:
@@ -137,7 +148,7 @@ def plot_group_comparison(df: pd.DataFrame, analysis: dict[str, Any], out_dir: P
     if sub.empty:
         return None
 
-    groups = sorted(sub[group].astype(str).unique().tolist())
+    groups = sorted(sub[group].astype(str).unique().tolist(), key=_group_sort_key)
     data_list = [sub.loc[sub[group].astype(str) == g, target].to_numpy(dtype=float) for g in groups]
     unit = analysis.get("unit")
     unit_lbl = f" ({unit})" if (unit and unit != "unspecified") else ""
@@ -195,9 +206,10 @@ def plot_group_comparison(df: pd.DataFrame, analysis: dict[str, Any], out_dir: P
             label="Mean ± 95% CI" if i == 0 else None,
         )
 
-    tick_labels = [f"{g}\n(n={len(arr)})" for g, arr in zip(groups, data_list)]
+    tick_labels = [f"{textwrap.fill(str(g), 14)}\n(n={len(arr)})" for g, arr in zip(groups, data_list)]
     ax.set_xticks(np.arange(len(groups)))
-    ax.set_xticklabels(tick_labels, fontsize=9.5)
+    rot = 20 if (len(groups) >= 5 or any(len(str(g)) > 18 for g in groups)) else 0
+    ax.set_xticklabels(tick_labels, fontsize=9.0 if rot else 9.5, rotation=rot, ha="right" if rot else "center")
     ax.set_ylabel(f"{target}{unit_lbl}", fontsize=10.5, fontweight="bold")
     ax.set_xlabel(group, fontsize=10.5, fontweight="bold")
     ax.grid(axis="y", linestyle="--", alpha=0.35)
@@ -213,11 +225,21 @@ def plot_group_comparison(df: pd.DataFrame, analysis: dict[str, Any], out_dir: P
     if "hedges_g_pooled" in es:
         g_val = es["hedges_g_pooled"].get("value")
         cd_val = (es.get("cliffs_delta_and_rank_biserial_r") or {}).get("value")
-        es_txt = f" | Hedges' g={g_val:.3f}, Cliff's δ={cd_val:.3f}" if (g_val is not None and cd_val is not None) else ""
+        parts = []
+        if g_val is not None:
+            parts.append(f"Hedges' g={g_val:.3f}")
+        if cd_val is not None:
+            parts.append(f"Cliff's δ={cd_val:.3f}")
+        es_txt = f" | {', '.join(parts)}" if parts else ""
     elif "omega_squared" in es:
         om = (es.get("omega_squared") or {}).get("value")
         ep = (es.get("epsilon_squared_kw") or {}).get("value")
-        es_txt = f" | ω²={om:.3f}, ε²={ep:.3f}" if (om is not None and ep is not None) else ""
+        parts = []
+        if om is not None:
+            parts.append(f"ω²={om:.3f}")
+        if ep is not None:
+            parts.append(f"ε²={ep:.3f}")
+        es_txt = f" | {', '.join(parts)}" if parts else ""
 
     ax.set_title(f"{target} by {group}\nPrimary: {pm}, {p_txt}{es_txt}", fontsize=10.5, pad=12)
     ax.legend(loc="best", frameon=True, framealpha=0.85, fontsize=8.5)
@@ -334,6 +356,216 @@ def plot_scatter_correlation(df: pd.DataFrame, pair_res: dict[str, Any], units: 
     return audit
 
 
+def plot_regression_diagnostics(df: pd.DataFrame, analysis: dict[str, Any], out_dir: Path) -> dict[str, Any] | None:
+    if analysis.get("status") != "ok":
+        return None
+    target = analysis.get("target")
+    coefs = analysis.get("coefficients") or []
+    if not target or target not in df.columns or not coefs:
+        return None
+    # Reconstruct design matrix aligned with coefficients
+    if any(c.get("estimate") is None for c in coefs):
+        return None
+    y_s = pd.to_numeric(df[target], errors="coerce")
+    intercept_key = "_intercept" if any(c["term"] == "_intercept" for c in coefs) else "const"
+    term_map = {c["term"]: float(c["estimate"]) for c in coefs}
+    pred_cols = [c["term"] for c in coefs if c["term"] != intercept_key]
+    # Build numeric/dummy frame matching predictors
+    cat_enc = analysis.get("categorical_encodings") or {}
+    x_cols_data: dict[str, pd.Series] = {}
+    for col in pred_cols:
+        if col in df.columns:
+            x_cols_data[col] = pd.to_numeric(df[col], errors="coerce")
+        else:
+            # Check if dummy column from categorical_encodings
+            matched = False
+            for orig_col, meta in cat_enc.items():
+                if col in meta.get("dummy_columns", []) and orig_col in df.columns:
+                    lvl = col[len(orig_col) + 1 :]
+                    x_cols_data[col] = (df[orig_col].astype(str) == lvl).astype(float).where(df[orig_col].notna(), np.nan)
+                    matched = True
+                    break
+            if not matched:
+                return None
+    sub = pd.concat([y_s.rename(target)] + [s.rename(k) for k, s in x_cols_data.items()], axis=1).dropna()
+    if len(sub) < 5:
+        return None
+    y_true = sub[target].to_numpy(dtype=float)
+    y_hat = np.full(len(sub), term_map.get(intercept_key, 0.0), dtype=float)
+    for col in pred_cols:
+        y_hat = y_hat + term_map[col] * sub[col].to_numpy(dtype=float)
+    resid = y_true - y_hat
+
+    mf = analysis.get("model_fit") or {}
+    bp = (analysis.get("diagnostics") or {}).get("breusch_pagan") or {}
+    se_used = analysis.get("se_type_used", "OLS")
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(9.6, 4.3))
+
+    ax1.scatter(y_hat, resid, s=18, alpha=0.55, color="#0072B2", edgecolors="none")
+    ax1.axhline(0.0, color="#D55E00", linestyle="--", linewidth=1.4)
+    ax1.set_xlabel(f"Fitted {target}", fontsize=10)
+    ax1.set_ylabel("Residuals", fontsize=10)
+    ax1.set_title(f"Residuals vs Fitted (BP {fmt_p(bp.get('p_value'))})", fontsize=10)
+    ax1.grid(linestyle="--", alpha=0.3)
+    ax1.spines["top"].set_visible(False)
+    ax1.spines["right"].set_visible(False)
+
+    (osm, osr), (slope, intercept, r_qq) = stats.probplot(resid, dist="norm")
+    ax2.scatter(osm, osr, s=18, alpha=0.6, color="#0072B2", edgecolors="none")
+    ax2.plot(osm, slope * osm + intercept, color="#D55E00", linewidth=1.6, label=f"Normal line (r={r_qq:.3f})")
+    ax2.set_xlabel("Theoretical Quantiles", fontsize=10)
+    ax2.set_ylabel("Residual Quantiles", fontsize=10)
+    adj_r2_val = mf.get("adj_r_squared")
+    adj_r2_lbl = f"{adj_r2_val:.3f}" if isinstance(adj_r2_val, (int, float)) else "NA"
+    ax2.set_title(f"Residual Q-Q (Adj R²={adj_r2_lbl})", fontsize=10)
+    ax2.legend(fontsize=8.5, frameon=True)
+    ax2.grid(linestyle="--", alpha=0.3)
+    ax2.spines["top"].set_visible(False)
+    ax2.spines["right"].set_visible(False)
+
+    fig.suptitle(f"OLS Diagnostics: {target} (n={len(sub)}, SE={se_used})", fontsize=10.5, y=1.02)
+    fig.tight_layout()
+    out_path = out_dir / f"regression_diag_{sanitize_filename(analysis.get('name', target))}.png"
+    fig.savefig(out_path, dpi=300, bbox_inches="tight")
+    audit = check_figure_layout(fig, out_path)
+    plt.close(fig)
+    audit["chart_type"] = "regression_residuals_and_qq"
+    audit["analysis"] = analysis.get("name")
+    return audit
+
+
+def plot_paired_comparison(df: pd.DataFrame, analysis: dict[str, Any], out_dir: Path) -> dict[str, Any] | None:
+    if analysis.get("status") != "ok":
+        return None
+    align = analysis.get("id_alignment") or {}
+    if align.get("alignment_mode") == "long_id_aligned":
+        id_col, gcol, tgt = align.get("id_col"), align.get("group_col"), analysis.get("target")
+        la, lb = align.get("level_a"), align.get("level_b")
+        if not all(c and c in df.columns for c in (id_col, gcol, tgt)):
+            return None
+        sub = df[[id_col, gcol, tgt]].copy()
+        sub[tgt] = pd.to_numeric(sub[tgt], errors="coerce")
+        sub["_g"] = sub[gcol].astype(str)
+        piv = sub[sub["_g"].isin([la, lb])].pivot_table(index=id_col, columns="_g", values=tgt, aggfunc="mean").dropna(subset=[la, lb])
+        a_vals, b_vals = piv[la].to_numpy(dtype=float), piv[lb].to_numpy(dtype=float)
+        la_lbl, lb_lbl = str(la), str(lb)
+    else:
+        ca, cb = analysis.get("col_a"), analysis.get("col_b")
+        if not ca or not cb or ca not in df.columns or cb not in df.columns:
+            return None
+        sub = pd.DataFrame({"a": pd.to_numeric(df[ca], errors="coerce"), "b": pd.to_numeric(df[cb], errors="coerce")}).dropna()
+        a_vals, b_vals = sub["a"].to_numpy(dtype=float), sub["b"].to_numpy(dtype=float)
+        la_lbl, lb_lbl = str(ca), str(cb)
+    if len(a_vals) < 3:
+        return None
+    diffs = a_vals - b_vals
+    unit = analysis.get("unit")
+    unit_lbl = f" ({unit})" if (unit and unit != "unspecified") else ""
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(9.4, 4.3))
+    n_plot = min(len(a_vals), 150)
+    for idx in range(n_plot):
+        ax1.plot([0, 1], [b_vals[idx], a_vals[idx]], color="#888888", alpha=0.35, linewidth=0.9)
+    ax1.scatter(np.zeros(n_plot), b_vals[:n_plot], color="#0072B2", s=20, alpha=0.7, zorder=3)
+    ax1.scatter(np.ones(n_plot), a_vals[:n_plot], color="#E69F00", s=20, alpha=0.7, zorder=3)
+    ax1.set_xticks([0, 1])
+    ax1.set_xticklabels([lb_lbl, la_lbl], fontsize=9.5)
+    ax1.set_xlim(-0.25, 1.25)
+    ax1.set_ylabel(f"Value{unit_lbl}", fontsize=10)
+    traj_lbl = f"Paired Trajectories (n={len(a_vals)})" if n_plot == len(a_vals) else f"Paired Trajectories (showing {n_plot}/{len(a_vals)})"
+    ax1.set_title(traj_lbl, fontsize=10)
+    ax1.grid(axis="y", linestyle="--", alpha=0.3)
+    ax1.spines["top"].set_visible(False)
+    ax1.spines["right"].set_visible(False)
+
+    ax2.hist(diffs, bins="auto", color="#009E73", alpha=0.45, edgecolor="white")
+    ax2.axvline(0.0, color="#666666", linestyle=":", linewidth=1.4, label="Zero diff")
+    md = float(np.mean(diffs))
+    ax2.axvline(md, color="#D55E00", linestyle="--", linewidth=1.6, label=f"Mean diff={md:.3g}")
+    ax2.set_xlabel(f"Difference ({la_lbl} - {lb_lbl}){unit_lbl}", fontsize=10)
+    ax2.set_ylabel("Count", fontsize=10)
+    pr = analysis.get("primary_result") or {}
+    ax2.set_title(f"{analysis.get('recommended_primary_method')}, {fmt_p(pr.get('p_value'))}", fontsize=10)
+    ax2.legend(fontsize=8.5, frameon=True)
+    ax2.grid(axis="y", linestyle="--", alpha=0.3)
+    ax2.spines["top"].set_visible(False)
+    ax2.spines["right"].set_visible(False)
+
+    fig.tight_layout()
+    out_path = out_dir / f"paired_{sanitize_filename(analysis.get('name', 'paired'))}.png"
+    fig.savefig(out_path, dpi=300, bbox_inches="tight")
+    audit = check_figure_layout(fig, out_path)
+    plt.close(fig)
+    audit["chart_type"] = "paired_trajectories_and_diff"
+    audit["analysis"] = analysis.get("name")
+    return audit
+
+
+def plot_contingency_chart(analysis: dict[str, Any], out_dir: Path) -> dict[str, Any] | None:
+    if analysis.get("status") != "ok":
+        return None
+    obs_dict = analysis.get("observed_table") or {}
+    row_labels = analysis.get("row_labels")
+    col_labels = analysis.get("col_labels")
+    if not obs_dict:
+        return None
+    ct = pd.DataFrame(obs_dict)
+    if row_labels:
+        ct = ct.reindex([r for r in row_labels if r in ct.index.astype(str)] or ct.index)
+    if col_labels:
+        ct = ct[[c for c in col_labels if c in ct.columns.astype(str)] or ct.columns]
+    if ct.shape[0] < 2 or ct.shape[1] < 2:
+        return None
+    props = ct.div(ct.sum(axis=1), axis=0).fillna(0.0)
+    fig_w = max(6.4, 1.3 * ct.shape[0] + 2.5)
+    fig, ax = plt.subplots(figsize=(fig_w, 4.6))
+    x = np.arange(ct.shape[0])
+    bottom = np.zeros(ct.shape[0])
+    for j, col in enumerate(ct.columns):
+        vals = props[col].to_numpy(dtype=float)
+        counts = ct[col].to_numpy(dtype=float)
+        bars = ax.bar(x, vals, bottom=bottom, width=0.55, label=str(col), color=PALETTE[j % len(PALETTE)], alpha=0.82)
+        for i_b, (bar, cnt, prop) in enumerate(zip(bars, counts, vals)):
+            if prop >= 0.08:
+                ax.text(
+                    bar.get_x() + bar.get_width() / 2.0,
+                    bottom[i_b] + prop / 2.0,
+                    f"{int(cnt)}\n({prop:.0%})",
+                    ha="center",
+                    va="center",
+                    fontsize=8.2,
+                    color="white" if (j % len(PALETTE)) in (0, 2, 3, 7) else "#111111",
+                    fontweight="bold",
+                )
+        bottom += vals
+
+    vars_pair = analysis.get("variables", ["Row", "Col"])
+    ax.set_xticks(x)
+    ax.set_xticklabels([f"{textwrap.fill(str(r), 14)}\n(n={int(ct.loc[r].sum())})" for r in ct.index], fontsize=9.2)
+    ax.set_ylim(0, 1.08)
+    ax.set_ylabel("Row Proportion", fontsize=10, fontweight="bold")
+    ax.set_xlabel(str(vars_pair[0]), fontsize=10, fontweight="bold")
+    pr = analysis.get("primary_result") or {}
+    cv = ((analysis.get("effect_sizes") or {}).get("cramers_v") or {}).get("value")
+    cv_txt = f" | Cramér's V={cv:.3f}" if cv is not None else ""
+    ax.set_title(
+        f"{vars_pair[0]} vs {vars_pair[1]}\nPrimary: {analysis.get('recommended_primary_method')}, {fmt_p(pr.get('p_value'))}{cv_txt}",
+        fontsize=10,
+        pad=10,
+    )
+    ax.legend(title=str(vars_pair[1]), bbox_to_anchor=(1.02, 1.0), loc="upper left", fontsize=8.5)
+    ax.spines["top"].set_visible(False)
+    ax.spines["right"].set_visible(False)
+    fig.tight_layout()
+    out_path = out_dir / f"contingency_{sanitize_filename(analysis.get('name', 'table'))}.png"
+    fig.savefig(out_path, dpi=300, bbox_inches="tight")
+    audit = check_figure_layout(fig, out_path)
+    plt.close(fig)
+    audit["chart_type"] = "contingency_stacked_proportion"
+    audit["analysis"] = analysis.get("name")
+    return audit
+
+
 def plot_effect_forest(stats_payload: dict[str, Any], out_dir: Path) -> dict[str, Any] | None:
     items: list[tuple[str, float, float, float]] = []
     for a in stats_payload.get("analyses", []):
@@ -341,13 +573,32 @@ def plot_effect_forest(stats_payload: dict[str, Any], out_dir: Path) -> dict[str
         if "hedges_g_pooled" in es:
             val = es["hedges_g_pooled"].get("value")
             ci = es["hedges_g_pooled"].get("ci95_analytic") or es["hedges_g_pooled"].get("ci95_bootstrap")
-            if val is not None and ci and len(ci) == 2:
+            if val is not None and ci and len(ci) == 2 and all(x is not None for x in ci):
                 items.append((f"{a.get('name')} (Hedges' g)", float(val), float(ci[0]), float(ci[1])))
+            elif "cliffs_delta_and_rank_biserial_r" in es:
+                cd = es["cliffs_delta_and_rank_biserial_r"]
+                if cd.get("value") is not None and cd.get("ci95_bootstrap"):
+                    items.append((f"{a.get('name')} (Cliff's δ)", float(cd["value"]), float(cd["ci95_bootstrap"][0]), float(cd["ci95_bootstrap"][1])))
         if "omega_squared" in es:
             val = es["omega_squared"].get("value")
             ci = es["omega_squared"].get("ci95_bootstrap")
-            if val is not None and ci and len(ci) == 2:
+            if val is not None and ci and len(ci) == 2 and all(x is not None for x in ci):
                 items.append((f"{a.get('name')} (ω²)", float(val), float(ci[0]), float(ci[1])))
+        if "hedges_gz" in es:
+            val = es["hedges_gz"].get("value")
+            ci = es["hedges_gz"].get("ci95_analytic")
+            if val is not None and ci and len(ci) == 2 and all(x is not None for x in ci):
+                items.append((f"{a.get('name')} (Hedges' gz)", float(val), float(ci[0]), float(ci[1])))
+        if "hedges_g_vs_mu0" in es and isinstance(es["hedges_g_vs_mu0"], dict):
+            val = es["hedges_g_vs_mu0"].get("value")
+            ci = es["hedges_g_vs_mu0"].get("ci95_analytic")
+            if val is not None and ci and len(ci) == 2 and all(x is not None for x in ci):
+                items.append((f"{a.get('name')} (g vs μ0)", float(val), float(ci[0]), float(ci[1])))
+        if "cramers_v" in es:
+            val = es["cramers_v"].get("value")
+            ci = es["cramers_v"].get("ci95_bootstrap")
+            if val is not None and ci and len(ci) == 2 and all(x is not None for x in ci):
+                items.append((f"{a.get('name')} (Cramér's V)", float(val), float(ci[0]), float(ci[1])))
         if a.get("type") == "correlate":
             for pr in a.get("pairs", [])[:6]:
                 if pr.get("status") == "ok":
@@ -383,12 +634,13 @@ def plot_effect_forest(stats_payload: dict[str, Any], out_dir: Path) -> dict[str
             textcoords="offset points",
             va="center",
             fontsize=8.5,
+            bbox={"facecolor": "white", "alpha": 0.78, "edgecolor": "none", "pad": 1.2},
         )
 
-    ax.axvline(0.0, color="#666666", linestyle="--", linewidth=1.1)
+    ax.axvline(0.0, color="#666666", linestyle="--", linewidth=1.1, zorder=1)
     ax.set_yticks(y_pos)
     ax.set_yticklabels([it[0] for it in items], fontsize=9)
-    ax.invert_yaxis()
+    ax.set_ylim(len(items) - 0.45, -0.45)
     x_min = min(it[2] for it in items)
     x_max = max(it[3] for it in items)
     span = max(0.2, x_max - x_min)
@@ -422,8 +674,8 @@ def main() -> int:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    df = pd.read_csv(args.data)
-    stats_payload = json.loads(Path(args.stats).read_text(encoding="utf-8"))
+    df = pd.read_csv(args.data, keep_default_na=False, na_values=[""])
+    stats_payload = json.loads(Path(args.stats).read_text(encoding="utf-8-sig"))
     units = stats_payload.get("units", {})
 
     audits: list[dict[str, Any]] = []
@@ -453,12 +705,23 @@ def main() -> int:
                 if sres:
                     audits.append(sres)
         elif atype == "regress" and analysis.get("status") == "ok":
+            rres = plot_regression_diagnostics(df, analysis, out_dir)
+            if rres:
+                audits.append(rres)
             tgt = analysis.get("target")
             if tgt and tgt not in plotted_qq and len(audits) < detail_cap:
                 qres = plot_distribution_qq(df, tgt, units.get(tgt), out_dir)
                 if qres:
                     audits.append(qres)
                     plotted_qq.add(tgt)
+        elif atype == "paired_compare" and analysis.get("status") == "ok":
+            pres = plot_paired_comparison(df, analysis, out_dir)
+            if pres:
+                audits.append(pres)
+        elif atype == "contingency" and analysis.get("status") == "ok":
+            cres = plot_contingency_chart(analysis, out_dir)
+            if cres:
+                audits.append(cres)
 
     if len(audits) < args.max_figures:
         fres = plot_effect_forest(stats_payload, out_dir)
@@ -473,7 +736,7 @@ def main() -> int:
     }
     audit_path = Path(args.audit_out)
     audit_path.parent.mkdir(parents=True, exist_ok=True)
-    audit_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    audit_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
 
     print(f"[make_figures] generated {len(audits)} figure(s) in {out_dir} | all_passed={manifest['all_passed']}")
     for a in audits:

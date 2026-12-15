@@ -7,6 +7,7 @@ import argparse
 import csv
 import hashlib
 import json
+import math
 import os
 import platform
 import sqlite3
@@ -14,11 +15,46 @@ import sys
 from pathlib import Path
 from typing import Any
 
+sys.dont_write_bytecode = True
+
 
 DATA_EXTS = {".csv", ".tsv", ".json", ".jsonl", ".xlsx", ".xls", ".parquet"}
 SQLITE_EXTS = {".db", ".sqlite", ".sqlite3"}
 DOC_EXTS = {".md", ".txt", ".yaml", ".yml"}
 META_HINTS = ("dict", "dictionary", "schema", "meta", "unit", "codebook", "readme", "contract")
+
+
+def json_safe(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        return {str(k): json_safe(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [json_safe(v) for v in obj]
+    if isinstance(obj, bool) or obj is None:
+        return obj
+    if isinstance(obj, int):
+        return obj
+    if isinstance(obj, float):
+        if math.isnan(obj) or math.isinf(obj):
+            return None
+        return obj
+    if type(obj).__module__ == "numpy":
+        try:
+            v = obj.item()
+            return json_safe(v)
+        except Exception:
+            return str(obj)
+    if isinstance(obj, bytes):
+        return obj.decode("utf-8", errors="replace")
+    return obj if isinstance(obj, str) else str(obj)
+
+
+def read_text_with_fallback(path: Path) -> tuple[str, str]:
+    for enc in ("utf-8-sig", "utf-8", "gb18030", "latin-1"):
+        try:
+            return path.read_text(encoding=enc), enc
+        except UnicodeDecodeError:
+            continue
+    return path.read_text(encoding="utf-8", errors="replace"), "utf-8-replace"
 
 
 def sha256_file(path: Path) -> str:
@@ -31,7 +67,7 @@ def sha256_file(path: Path) -> str:
 
 def safe_json_load(path: Path) -> tuple[Any, str | None]:
     try:
-        return json.loads(path.read_text(encoding="utf-8")), None
+        return json.loads(path.read_text(encoding="utf-8-sig")), None
     except Exception as exc:
         return None, str(exc)
 
@@ -197,23 +233,23 @@ def inspect_tabular_file(path: Path) -> dict[str, Any]:
     try:
         if ext in {".csv", ".tsv"}:
             delim = "\t" if ext == ".tsv" else ","
-            with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as f:
-                sample_text = f.read(8192)
-                f.seek(0)
-                if ext == ".csv":
-                    try:
-                        dialect = csv.Sniffer().sniff(sample_text, delimiters=",;\t|")
-                        delim = dialect.delimiter
-                    except Exception:
-                        delim = ","
-                reader = csv.reader(f, delimiter=delim)
-                header = next(reader, [])
-                rows = []
-                total_rows = 0
-                for row in reader:
-                    total_rows += 1
-                    if len(rows) < 3:
-                        rows.append(dict(zip(header, row)))
+            raw_text, enc_used = read_text_with_fallback(path)
+            entry["encoding"] = enc_used
+            sample_text = raw_text[:8192]
+            if ext == ".csv":
+                try:
+                    dialect = csv.Sniffer().sniff(sample_text, delimiters=",;\t|")
+                    delim = dialect.delimiter
+                except Exception:
+                    delim = ","
+            reader = csv.reader(raw_text.splitlines(), delimiter=delim)
+            header = next(reader, [])
+            rows = []
+            total_rows = 0
+            for row in reader:
+                total_rows += 1
+                if len(rows) < 3:
+                    rows.append(dict(zip(header, row)))
             entry.update(
                 {
                     "delimiter": delim,
@@ -280,17 +316,98 @@ def inspect_tabular_file(path: Path) -> dict[str, Any]:
     return entry
 
 
+CONTRACT_META_KEYS = {
+    "schema",
+    "$schema",
+    "type",
+    "description",
+    "title",
+    "additionalProperties",
+    "format",
+    "version",
+    "required_files",
+    "expected_files",
+    "optional_fields",
+    "files",
+    "artifacts",
+    "deliverables",
+    "output_files",
+    "result_file",
+    "notes",
+}
+CONTRACT_FILE_KEYS = ("required_files", "expected_files", "files", "artifacts", "deliverables", "output_files")
+
+
+def _parse_contract_node(val: Any) -> tuple[list[str], list[str]]:
+    fields: list[str] = []
+    req_files: list[str] = []
+    if isinstance(val, list):
+        return [str(x) for x in val], []
+    if not isinstance(val, dict):
+        return [], []
+
+    for fk in CONTRACT_FILE_KEYS:
+        fv = val.get(fk)
+        if isinstance(fv, list):
+            for item in fv:
+                if isinstance(item, str):
+                    req_files.append(item)
+                elif isinstance(item, dict):
+                    p = item.get("path") or item.get("file") or item.get("name")
+                    if p:
+                        req_files.append(str(p))
+        elif isinstance(fv, dict):
+            for item in fv.values():
+                if isinstance(item, str):
+                    req_files.append(item)
+                elif isinstance(item, dict):
+                    p = item.get("path") or item.get("file") or item.get("name")
+                    if p:
+                        req_files.append(str(p))
+
+    for subk in ("required_fields", "required", "fields", "result_fields", "properties"):
+        sv = val.get(subk)
+        if isinstance(sv, list) and sv:
+            fields = [str(x) for x in sv]
+            break
+        if isinstance(sv, dict) and sv:
+            fields = [str(k) for k in sv.keys()]
+            break
+
+    if not fields:
+        for nested_k in ("schema", "result_schema", "result_json", "result"):
+            nv = val.get(nested_k)
+            if isinstance(nv, (dict, list)):
+                nf, nrf = _parse_contract_node(nv)
+                if nf:
+                    fields = nf
+                for f in nrf:
+                    if f not in req_files:
+                        req_files.append(f)
+                if fields:
+                    break
+
+    if not fields:
+        fields = [str(k) for k in val.keys() if k not in CONTRACT_META_KEYS]
+
+    return fields, req_files
+
+
 def extract_output_contract(case_obj: Any) -> dict[str, Any]:
     if not isinstance(case_obj, dict):
-        return {"present": False, "fields": []}
-    for key in ("output_contract", "outputContract", "expected_output", "result_schema"):
+        return {"present": False, "fields": [], "required_files": []}
+    for key in ("output_contract", "outputContract", "expected_output", "result_schema", "contract"):
         val = case_obj.get(key)
-        if isinstance(val, dict):
-            fields = list(val.get("required_fields", [])) or list(val.get("fields", [])) or list(val.keys())
-            return {"present": True, "source_key": key, "fields": fields, "raw": val}
-        if isinstance(val, list):
-            return {"present": True, "source_key": key, "fields": val, "raw": val}
-    return {"present": False, "fields": []}
+        if isinstance(val, (dict, list)):
+            fields, req_files = _parse_contract_node(val)
+            return {
+                "present": True,
+                "source_key": key,
+                "fields": fields,
+                "required_files": req_files,
+                "raw": val,
+            }
+    return {"present": False, "fields": [], "required_files": []}
 
 
 def main() -> int:
@@ -355,12 +472,30 @@ def main() -> int:
                 else:
                     other_files.append({"path": str(fpath), "rel_path": rel, "size_bytes": fpath.stat().st_size})
 
+    resources_yaml_found = None
+    resources_yaml_preview = None
+    for cand in (
+        input_dir / "environment" / "resources.yaml",
+        Path("/app/environment/resources.yaml"),
+        Path("environment/resources.yaml"),
+    ):
+        if cand.exists():
+            resources_yaml_found = str(cand)
+            try:
+                txt, _ = read_text_with_fallback(cand)
+                resources_yaml_preview = txt[:4000]
+            except Exception as exc:
+                resources_yaml_preview = f"<unreadable: {exc}>"
+            break
+
     brief = {
         "case_id": case_id,
         "case_json_path": str(case_path),
         "case_json_error": case_error,
         "case_top_keys": list(case_obj.keys()) if isinstance(case_obj, dict) else [],
         "output_contract": extract_output_contract(case_obj),
+        "resources_yaml_found": resources_yaml_found,
+        "resources_yaml_preview": resources_yaml_preview,
         "task_md_path": str(task_path),
         "task_md_chars": len(task_text),
         "task_md_preview": task_text[:1500],
@@ -371,7 +506,8 @@ def main() -> int:
         "other_files": other_files,
     }
 
-    out_path.write_text(json.dumps(brief, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+    safe_brief = json_safe(brief)
+    out_path.write_text(json.dumps(safe_brief, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
 
     # Concise stdout summary for token efficiency
     print(f"[inspect_case] case_id={case_id} | output_contract_fields={brief['output_contract']['fields']}")
@@ -380,7 +516,8 @@ def main() -> int:
         tnames = [f"{t['name']}({t['row_count']})" for t in db.get("tables", [])]
         print(f"  - SQLite {Path(db['path']).name}: status={db['status']} tables={tnames} issues={len(db.get('issues', []))}")
     for tf in tabular_files:
-        print(f"  - Table {Path(tf['path']).name}: status={tf['status']} rows={tf.get('row_count')} cols={tf.get('column_count')}")
+        col_cnt = tf.get("column_count") if tf.get("column_count") is not None else (len(tf["columns"]) if isinstance(tf.get("columns"), list) else None)
+        print(f"  - Table {Path(tf['path']).name}: status={tf['status']} rows={tf.get('row_count')} cols={col_cnt}")
     print(f"[inspect_case] wrote {out_path}")
     return 0
 
