@@ -448,6 +448,20 @@ def main() -> int:
     preserve_zero = bool(miss_cfg.get("preserve_zero_literal", True))
 
     unit_rules: Dict[str, Any] = rules.get("unit_conversions") or {}
+    shared_unit_rules: Dict[str, List[Tuple[str, str, bool]]] = {}
+    for value_col, unit_rule in unit_rules.items():
+        unit_col = unit_rule.get("unit_column")
+        if unit_col:
+            target = str(unit_rule.get("target_unit") or "")
+            shared_unit_rules.setdefault(unit_col, []).append(
+                (value_col, canonicalize_unit(target) or target, bool(unit_rule.get("update_unit_column", True)))
+            )
+    for unit_col, consumers in shared_unit_rules.items():
+        if len(consumers) > 1 and any(update for _, _, update in consumers):
+            if len({target for _, target, _ in consumers}) != 1 or not all(update for _, _, update in consumers):
+                detail = ", ".join(f"{col}->{target}" for col, target, _ in consumers)
+                print(f"ERROR: conflicting conversions share unit column '{unit_col}': {detail}", file=sys.stderr)
+                return 2
     qc_rules: Dict[str, Any] = rules.get("qc_rules") or {}
     dup_cfg = rules.get("duplicate_policy") or {}
     footer_regexes = [re.compile(pat, re.IGNORECASE) for pat in (rules.get("drop_footer_patterns") or [])]
