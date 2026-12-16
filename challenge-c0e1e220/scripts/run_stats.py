@@ -1041,9 +1041,10 @@ def align_paired_long(
         lb, la = levels[0], levels[1]
 
     sub = sub[sub["_grp_str"].isin([la, lb])].copy()
+    # Count eligible IDs before pivoting, which drops all-missing IDs.
+    n_unique_ids = int(sub[id_col].nunique())
     dup_cells = int(sub.duplicated(subset=[id_col, "_grp_str"]).sum())
     piv = sub.pivot_table(index=id_col, columns="_grp_str", values=target, aggfunc="mean")
-    n_unique_ids = int(len(piv))
     matched = piv.dropna(subset=[la, lb]) if (la in piv.columns and lb in piv.columns) else pd.DataFrame(columns=[la, lb])
     unmatched = n_unique_ids - int(len(matched))
     align_info = {
