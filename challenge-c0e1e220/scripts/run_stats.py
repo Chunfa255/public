@@ -905,7 +905,7 @@ def compare_paired(
         gz_ci: list[float] | None = [gz - 1.959964 * se_gz, gz + 1.959964 * se_gz]
         paired_t = {"method": "paired_t_test", "statistic_t": float(t_stat), "df": float(n_pairs - 1), "p_value": float(t_p)}
     else:
-        ci_md = [md, md]
+        ci_md = None
         gz, gz_ci = None, None
         paired_t = {"method": "paired_t_test", "status": "unavailable_zero_diff_variance"}
         warn_list.append("Paired differences have zero variance (all diffs identical); paired t-test and Hedges' gz are undefined.")
@@ -1815,7 +1815,7 @@ def execute_task(df: pd.DataFrame, task: dict[str, Any], units: dict[str, str], 
             se_g = math.sqrt(1.0 / n_v + (g_val ** 2) / (2.0 * n_v))
             g_ci: list[float] | None = [g_val - 1.959964 * se_g, g_val + 1.959964 * se_g]
         else:
-            ci_md = [md, md]
+            ci_md = None
             t_res = {"method": "one_sample_t", "status": "zero_variance"}
             g_val, g_ci = None, None
             warn_list.append("Zero variance in sample; one-sample t-test and Hedges' g are undefined.")
