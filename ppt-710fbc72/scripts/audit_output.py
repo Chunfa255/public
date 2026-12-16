@@ -592,6 +592,7 @@ def audit_rendered_pngs(
     render_report: dict[str, Any] | None,
     slide_picture_boxes: list[dict[str, Any]],
     thresholds: dict[str, Any],
+    expected_slide_count: int | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
     errors: list[dict[str, Any]] = []
     warnings: list[dict[str, Any]] = []
@@ -618,15 +619,26 @@ def audit_rendered_pngs(
                 }
             )
 
-    if not previews_dir or not previews_dir.is_dir():
+    if previews_dir is None:
+        return vis_summary, errors, warnings
+    if not previews_dir.is_dir():
+        errors.append({"slide": 0, "code": "preview_directory_missing", "message": str(previews_dir)})
         return vis_summary, errors, warnings
 
-    def _png_num(p: Path) -> int:
-        m = re.search(r"(\d+)$", p.stem)
-        return int(m.group(1)) if m else 0
-
-    pngs = sorted(previews_dir.glob("slide_*.png"), key=_png_num)
-    vis_summary["checked_pngs"] = len(pngs)
+    pngs: dict[int, Path] = {}
+    for png in sorted(previews_dir.glob("slide_*.png")):
+        match = re.fullmatch(r"slide_([0-9]+)\.png", png.name)
+        idx = int(match.group(1)) if match else 0
+        if idx < 1 or (expected_slide_count is not None and idx > expected_slide_count):
+            errors.append({"slide": idx, "code": "unexpected_preview_index", "message": png.name})
+        elif idx in pngs:
+            errors.append({"slide": idx, "code": "duplicate_preview_index", "message": png.name})
+        else:
+            pngs[idx] = png
+    if expected_slide_count is not None:
+        missing = sorted(set(range(1, expected_slide_count + 1)) - set(pngs))
+        if missing:
+            errors.append({"slide": 0, "code": "missing_slide_previews", "message": f"Missing slide indices: {missing}"})
     blank_thresh = float(thresholds.get("blank_slide_ink_ratio", 0.008))
     edge_px = int(thresholds.get("edge_bleed_margin_px", 4))
     edge_frac = float(thresholds.get("edge_bleed_ink_fraction", 0.15))
@@ -636,10 +648,13 @@ def audit_rendered_pngs(
     for pb in slide_picture_boxes:
         pic_by_slide.setdefault(pb["slide"], []).append(pb)
 
-    for idx, png in enumerate(pngs, 1):
+    for idx, png in sorted(pngs.items()):
         try:
             with Image.open(png) as im_raw:
+                if im_raw.format != "PNG":
+                    raise ValueError(f"{png.name} is {im_raw.format}, not PNG")
                 im = im_raw.convert("RGB")
+                vis_summary["checked_pngs"] += 1
                 w, h = im.size
                 # Estimate canvas background robustly via median of mid-height left/right margin samples
                 # (avoids being polluted by full-bleed master header/footer bars at top/bottom corners)
@@ -709,7 +724,7 @@ def audit_rendered_pngs(
                             }
                         )
         except Exception as exc:
-            warnings.append({"slide": idx, "code": "png_read_error", "message": str(exc)})
+            errors.append({"slide": idx, "code": "png_read_error", "message": str(exc)})
 
     return vis_summary, errors, warnings
 
@@ -908,6 +923,7 @@ def main() -> None:
         render_rep,
         pic_boxes,
         thresholds,
+        expected_slide_count=xml_sum["slide_count"],
     )
     res_sum, e3, w3 = audit_result_contract(
         Path(args.result) if args.result else None,
