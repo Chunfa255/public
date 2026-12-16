@@ -207,15 +207,27 @@ def main() -> None:
 
     pptx_str = args.pptx or manifest.get("output_pptx") or render_rep.get("pptx_path") or str(out_dir / "presentation.pptx")
     pptx_path = Path(pptx_str)
-    if not manifest and pptx_path.is_file():
-        manifest = inspect_pptx_live(pptx_path)
+    live_manifest = inspect_pptx_live(pptx_path)
+    if not manifest:
+        manifest = live_manifest
 
     case_id = str(case_data.get("case_id") or case_data.get("id") or brief.get("case_id") or "UNKNOWN_CASE")
     pptx_exists = pptx_path.is_file() and pptx_path.stat().st_size > 0
 
     pdf_str = render_rep.get("pdf_path")
     pdf_exists = bool(pdf_str and Path(pdf_str).is_file() and Path(pdf_str).stat().st_size > 0)
-    verified_pngs = [str(p) for p in (render_rep.get("preview_pngs") or []) if Path(p).is_file()]
+    reported_pngs = render_rep.get("preview_pngs") or []
+    verified_pngs = [str(p) for p in reported_pngs if Path(p).is_file()]
+    live_slide_count = int(live_manifest.get("total_slides") or 0)
+    preview_indices = []
+    for preview in verified_pngs:
+        number = re.fullmatch(r"slide_([0-9]+)\.png", Path(preview).name)
+        preview_indices.append(int(number.group(1)) if number else 0)
+    preview_coverage_ok = (
+        live_slide_count > 0
+        and len(reported_pngs) == len(verified_pngs) == live_slide_count
+        and sorted(preview_indices) == list(range(1, live_slide_count + 1))
+    )
 
     # Build slide_evidence_map and speaker notes summary
     slide_evidence_map: list[dict[str, Any]] = []
@@ -354,7 +366,7 @@ def main() -> None:
     page_mismatch = bool(render_rep and render_rep.get("render_status") == "completed" and not render_rep.get("page_count_match"))
     if not pptx_exists:
         status = "failed"
-    elif (render_status and render_status != "completed") or (not pdf_exists) or (len(verified_pngs) == 0) or page_mismatch or has_missing_fig or audit_failed:
+    elif render_status != "completed" or not pdf_exists or not preview_coverage_ok or page_mismatch or has_missing_fig or audit_failed:
         status = "partial"
     else:
         status = "completed"
@@ -477,8 +489,6 @@ def main() -> None:
         else:
             unmapped_keys.append(k)
 
-    result_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-
     # Inline contract & hygiene self-verification (eliminates redundant second audit_output pass in Step 5)
     contract_issues: list[str] = []
     expected_cid = case_data.get("case_id") or case_data.get("id")
@@ -522,6 +532,15 @@ def main() -> None:
 
     _scan_tokens(result)
     contract_ok = len(contract_issues) == 0
+    delivery_issues = list(contract_issues)
+    if pptx_exists and not preview_coverage_ok:
+        delivery_issues.append("preview_page_coverage_mismatch")
+    if delivery_issues:
+        result["delivery_validation_issues"] = delivery_issues
+        if status == "completed":
+            status = "partial"
+    result["status"] = status
+    result_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
 
     print(
         f"[emit_result] case_id={case_id} status={status} slides={len(slide_evidence_map)} "
