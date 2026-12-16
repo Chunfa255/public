@@ -45,10 +45,8 @@ def _median_decimal(vals: List[Decimal]) -> Decimal:
 
 def _read_exact_output_csv(path: Path) -> Tuple[List[str], List[List[str]]]:
     """Read cleaned UTF-8 CSV verbatim without skipping blank rows or NFKC-mutating headers."""
-    if not path.exists() or path.stat().st_size == 0:
-        return [], []
-    with path.open("r", encoding="utf-8", newline="") as f:
-        all_rows = list(csv.reader(f))
+    with path.open("r", encoding="utf-8-sig", newline="") as f:
+        all_rows = list(csv.reader(f, strict=True))
     if not all_rows:
         return [], []
     headers = all_rows[0]
@@ -106,12 +104,33 @@ def main() -> int:
     case_id = str(case_id or "UNKNOWN_CASE")
 
     # Read output CSV verbatim so blank rows are never dropped and headers (e.g. m², µg/mL, ℃) are never NFKC-mutated
-    headers, rows = _read_exact_output_csv(out_csv)
-
     advisories: List[str] = []
     hard_errors: List[str] = []
     row_consistent = True
     header_consistent = True
+    try:
+        headers, rows = _read_exact_output_csv(out_csv)
+    except (OSError, UnicodeError, csv.Error) as exc:
+        headers, rows = [], []
+        hard_errors.append(f"csv_read_error:{exc}")
+        row_consistent = header_consistent = False
+
+    if not headers or any(not h.strip() for h in headers):
+        hard_errors.append("missing_or_blank_csv_header")
+        header_consistent = False
+    if len(set(headers)) != len(headers):
+        hard_errors.append("duplicate_csv_header")
+        header_consistent = False
+    bad_widths = [
+        (record, len(row)) for record, row in enumerate(rows, start=2)
+        if len(row) != len(headers)
+    ]
+    if bad_widths:
+        examples = ",".join(f"{record}:{width}" for record, width in bad_widths[:10])
+        hard_errors.append(
+            f"csv_record_width_mismatch:expected={len(headers)},count={len(bad_widths)},records={examples}"
+        )
+        row_consistent = False
     expected_out = len(rows)
 
     if summary is not None and not standalone_mode:
