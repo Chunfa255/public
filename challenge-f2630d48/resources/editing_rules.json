@@ -1,11 +1,12 @@
 {
-  "schema_version": "g04-sci-figure-text-bilingual/v1",
+  "schema_version": "g04-sci-figure-text-bilingual/v2",
   "core_principles": [
     "Preserve all scientific meaning and qualifiers; never shorten a label by dropping qualifiers, units, symbols, or statistical thresholds unless explicitly instructed to delete them.",
     "Strictly follow the target language version declared in /input/task.md and /input/capability_scope.json (en, zh, or bilingual). Never translate English labels into Chinese merely because task.md is written in Chinese.",
+    "Preserve exact Unicode codepoints for confusable scientific characters (e.g., Greek μ U+03BC vs micro sign µ U+00B5, math minus − U+2212 vs ASCII hyphen - U+002D, degree ° U+00B0 vs ordinal º U+00BA) and verify font cmap coverage before drawing.",
     "When /input/terms.json is present, treat it as the single source of truth for every terminology mapping; do not invent alternative translations or alter preserved acronyms/symbols.",
-    "Preserve every non-target graphical element: layout geometry, color palette, arrows, connectors, icons, axes, legends, and untouched text labels.",
-    "Always generate the actual edited figure via the image-generation/editing tool declared in environment/resources.yaml, inspect the output visually (side-by-side diff + zoomed crops), and iterate at most 1-2 targeted rounds before finalizing."
+    "Preserve every non-target graphical element: layout geometry, color palette, arrows, connectors, icons, axes, legends, and untouched text labels; prefer deterministic SVG/solid-box rendering or outside-pixel locking when safely applicable.",
+    "Verify every edited label individually against its intended location/ID (anti-swap verification) rather than relying on global pixel diffs alone."
   ],
   "scenario_playbooks": {
     "surgical_typo_or_acronym_fix": {
@@ -120,5 +121,11 @@
     "recommended_rounds": 2,
     "early_draft_rule": "Write a valid figure.png, labels_check.json, and result.json after round 1 QC passes or before step 45 so timeout never leaves empty outputs.",
     "no_fabrication_rule": "Never mark a label as visually verified unless you inspected the rendered image (via vision/VLM, crop preview, or OCR). Record any remaining limitation honestly in uncertainty."
+  },
+  "deterministic_and_hybrid_policy": {
+    "svg_fast_path": "When input is a static SVG and lxml + Inkscape/rsvg-convert are installed, use deterministic_edit.py svg to replace <text>/<tspan> with DP wrapping, fontTools glyph verification, XML structure invariance, and 0 outside pixel drift.",
+    "png_solid_box_path": "When target labels sit inside verified uniform solid-color boxes (confirmed_text_only=true and 2px perimeter matches background hex), deterministic_edit.py png-boxes avoids image-model spelling/stroke errors completely.",
+    "outside_pixel_lock": "After image-model local editing on complex backgrounds, use deterministic_edit.py lock-outside (only when canvas geometry aligns) to restore untouched original pixels outside target boxes.",
+    "anti_swap_rule": "Never rely on global diff alone; verify each label ID's observed text and position in its own box via visual_qc.py --plan and audit_output.py."
   }
 }

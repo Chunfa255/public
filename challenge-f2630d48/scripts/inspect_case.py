@@ -11,6 +11,10 @@ Deterministic Step-1 helper for sci-figure-text-bilingual skill.
 
 from __future__ import annotations
 
+import sys
+
+sys.dont_write_bytecode = True
+
 import argparse
 import importlib.util
 import json
@@ -20,6 +24,12 @@ import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from unicode_typography import FontResolver, analyze_unicode_risks
 
 
 SECRET_KEY_PATTERNS = (
@@ -108,6 +118,46 @@ def inspect_image(path: Path) -> dict[str, Any]:
     return info
 
 
+def inspect_svg(path: Path) -> dict[str, Any]:
+    info: dict[str, Any] = {
+        "path": str(path),
+        "exists": path.exists(),
+        "kind": "svg",
+    }
+    if not path.exists():
+        return info
+    raw = path.read_bytes()
+    info["bytes"] = len(raw)
+    try:
+        from lxml import etree as ET  # type: ignore
+
+        root = ET.fromstring(
+            raw,
+            ET.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, remove_pis=True),
+        )
+        svg_ns = "{http://www.w3.org/2000/svg}"
+        info["root_tag"] = str(root.tag)
+        info["width_attr"] = root.get("width")
+        info["height_attr"] = root.get("height")
+        info["viewBox"] = root.get("viewBox")
+        text_nodes = root.findall(f".//{svg_ns}text")
+        info["text_element_count"] = len(text_nodes)
+        sample_texts: list[dict[str, str]] = []
+        for node in text_nodes[:25]:
+            sample_texts.append(
+                {
+                    "id": str(node.get("id") or ""),
+                    "text": "".join(node.itertext()),
+                }
+            )
+        info["text_elements_sample"] = sample_texts
+    except ImportError:
+        info["lxml_error"] = "lxml not installed; SVG XML inspection skipped"
+    except Exception as exc:
+        info["svg_parse_error"] = str(exc)
+    return info
+
+
 def discover_resources_yaml(extra_roots: list[Path]) -> list[dict[str, Any]]:
     candidates: list[Path] = [
         Path("environment/resources.yaml"),
@@ -149,6 +199,8 @@ def probe_runtime_capabilities() -> dict[str, Any]:
     py_mods = [
         "PIL",
         "numpy",
+        "fontTools",
+        "lxml",
         "cv2",
         "pytesseract",
         "rapidocr_onnxruntime",
@@ -166,9 +218,12 @@ def probe_runtime_capabilities() -> dict[str, Any]:
 
     cli_names = [
         "tesseract",
+        "fc-match",
+        "fc-list",
+        "inkscape",
+        "rsvg-convert",
         "convert",
         "magick",
-        "fc-list",
         "curl",
         "python3",
     ]
@@ -210,7 +265,73 @@ def probe_runtime_capabilities() -> dict[str, Any]:
         "cli_tools": available_cli,
         "relevant_env_vars": env_vars_present,
         "cjk_fonts_sample": cjk_fonts,
+        "svg_fast_path_ready": bool(
+            available_python.get("lxml")
+            and (available_cli.get("inkscape") or available_cli.get("rsvg-convert"))
+        ),
+        "fonttools_glyph_check_ready": bool(available_python.get("fontTools")),
     }
+
+
+def extract_task_inline_pairs(task_text: str | None) -> list[dict[str, str]]:
+    """Best-effort extraction of quoted or arrow-separated BEFORE -> AFTER pairs from task.md."""
+    if not task_text:
+        return []
+    pairs: list[dict[str, str]] = []
+    # Match `A` -> `B`, "A" -> "B", or `A` → `B`
+    pat = re.compile(r"[`\"“']([^`\"”'\n]{1,120})[`\"”']\s*(?:->|→|改为|替换为)\s*[`\"“']([^`\"”'\n]{1,120})[`\"”']")
+    for idx, m in enumerate(pat.finditer(task_text), start=1):
+        pairs.append({"id": f"TASK_PAIR_{idx:02d}", "source": m.group(1), "target": m.group(2)})
+    # Also match standalone backticked scientific snippets with non-ASCII symbols
+    for idx, m in enumerate(re.finditer(r"`([^`\n]{1,120})`", task_text), start=1):
+        snippet = m.group(1)
+        if any(ord(c) > 127 for c in snippet) and not any(snippet in (p["source"], p["target"]) for p in pairs):
+            pairs.append({"id": f"TASK_SPAN_{idx:02d}", "target": snippet})
+    return pairs
+
+
+def probe_fonts_and_glyphs(
+    font_data: Any,
+    case_data: dict[str, Any] | None,
+    unicode_entries: list[dict[str, str]],
+) -> dict[str, Any]:
+    """Probe requested fonts via FontResolver and check glyph coverage across target text."""
+    families: list[str] = []
+    if isinstance(font_data, dict):
+        for key in ("family", "cjk_font", "latin_font", "font_family"):
+            v = font_data.get(key)
+            if isinstance(v, str) and v.strip() and v.strip() not in families:
+                families.append(v.strip())
+    if isinstance(case_data, dict) and isinstance(case_data.get("font"), dict):
+        v = case_data["font"].get("family")
+        if isinstance(v, str) and v.strip() and v.strip() not in families:
+            families.append(v.strip())
+
+    all_target_chars = "".join(
+        str(e.get(k) or "") for e in unicode_entries for k in ("target", "zh", "en", "expected")
+    )
+    font_checks: list[dict[str, Any]] = []
+    for fam in families:
+        try:
+            res = FontResolver(fam, strict_family=True)
+            missing = res.missing_glyphs(all_target_chars) if all_target_chars else []
+            font_checks.append(
+                {
+                    "requested_family": fam,
+                    "resolved": True,
+                    "meta": res.meta,
+                    "missing_glyphs": missing,
+                }
+            )
+        except Exception as exc:
+            font_checks.append(
+                {
+                    "requested_family": fam,
+                    "resolved": False,
+                    "error": str(exc),
+                }
+            )
+    return {"requested_fonts": families, "checks": font_checks}
 
 
 def normalize_terms(terms_obj: Any) -> list[dict[str, str]]:
@@ -378,21 +499,39 @@ def main() -> int:
     terms_data, terms_err = read_json_safe(terms_path)
     normalized_terms = normalize_terms(terms_data) if terms_data is not None else []
 
-    # Discover all image inputs in input_dir or case_data.input_files
+    # Discover all image / SVG inputs in input_dir or case_data
     image_candidates: list[Path] = []
+    svg_candidates: list[Path] = []
+    if case_data and isinstance(case_data.get("source"), str):
+        src_p = resolve_input_file(input_dir, case_data["source"])
+        if src_p.suffix.lower() == ".svg":
+            svg_candidates.append(src_p)
+        elif src_p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff"):
+            image_candidates.append(src_p)
     if case_data and isinstance(case_data.get("input_files"), list):
         for entry in case_data["input_files"]:
             p_str = entry.get("path") if isinstance(entry, dict) else str(entry)
-            if p_str and Path(p_str).suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff"):
-                image_candidates.append(resolve_input_file(input_dir, p_str))
-    if not image_candidates:
+            if not p_str:
+                continue
+            resolved = resolve_input_file(input_dir, p_str)
+            suf = Path(p_str).suffix.lower()
+            if suf == ".svg" and resolved not in svg_candidates:
+                svg_candidates.append(resolved)
+            elif suf in (".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff") and resolved not in image_candidates:
+                image_candidates.append(resolved)
+    if not image_candidates and not svg_candidates:
+        default_svg = input_dir / "original.svg"
         default_img = input_dir / "original.png"
+        if default_svg.exists():
+            svg_candidates.append(default_svg)
         if default_img.exists():
             image_candidates.append(default_img)
         elif input_dir.exists():
+            svg_candidates.extend(sorted(input_dir.glob("*.svg")))
             image_candidates.extend(sorted(input_dir.glob("*.png")))
 
     images_meta = [inspect_image(p) for p in image_candidates]
+    svgs_meta = [inspect_svg(p) for p in svg_candidates]
 
     # List any extra files in input_dir so nothing is overlooked
     all_input_files: list[dict[str, Any]] = []
@@ -405,6 +544,22 @@ def main() -> int:
     runtime_caps = probe_runtime_capabilities()
     scenario_hints = infer_scenario_hints(case_data, task_text, cap_data, bool(normalized_terms))
 
+    # Build combined entries for Unicode homoglyph + fontTools glyph scan
+    unicode_entries: list[dict[str, str]] = list(normalized_terms)
+    if case_data and isinstance(case_data.get("labels"), list):
+        for lbl in case_data["labels"]:
+            if isinstance(lbl, dict):
+                unicode_entries.append({k: str(v) for k, v in lbl.items() if isinstance(v, (str, int, float))})
+    unicode_entries.extend(extract_task_inline_pairs(task_text))
+    unicode_risks = analyze_unicode_risks(unicode_entries)
+    font_glyph_probe = probe_fonts_and_glyphs(font_data, case_data, unicode_entries)
+
+    source_kind = "svg" if (svgs_meta and not images_meta) else ("svg_and_raster" if (svgs_meta and images_meta) else "raster")
+    if source_kind == "svg" and runtime_caps.get("svg_fast_path_ready"):
+        recommended_strategy = "svg_deterministic_fast_path"
+    else:
+        recommended_strategy = "hybrid_solid_box_or_model_with_pixel_lock"
+
     output_contract = (case_data or {}).get("output_contract") or {}
     output_root = (case_data or {}).get("output_root") or "/app/output"
 
@@ -412,6 +567,8 @@ def main() -> int:
         "case_id": (case_data or {}).get("case_id"),
         "topic_id": (case_data or {}).get("topic_id"),
         "title": (case_data or {}).get("title"),
+        "source_kind": source_kind,
+        "recommended_strategy": recommended_strategy,
         "output_root": output_root,
         "output_contract": output_contract,
         "files_status": {
@@ -428,12 +585,15 @@ def main() -> int:
         },
         "all_input_files": all_input_files,
         "original_images": images_meta,
+        "original_svgs": svgs_meta,
         "capability_scope": cap_data,
         "font_rules": font_data,
         "terms_normalized": normalized_terms,
         "terms_raw": terms_data,
         "task_md_text": task_text,
         "scenario_hints": scenario_hints,
+        "unicode_risks": unicode_risks,
+        "font_glyph_probe": font_glyph_probe,
         "resources_yaml_found": resources_yaml,
         "runtime_capabilities": runtime_caps,
     }
@@ -447,13 +607,19 @@ def main() -> int:
         "brief_written": str(out_path),
         "case_id": brief["case_id"],
         "title": brief["title"],
-        "output_contract_keys": list(output_contract.keys()),
+        "source_kind": source_kind,
+        "recommended_strategy": recommended_strategy,
+        "output_contract_keys": list(output_contract.keys()) if isinstance(output_contract, dict) else output_contract,
         "original_image": images_meta[0] if images_meta else {"exists": False},
+        "original_svg": svgs_meta[0] if svgs_meta else None,
         "has_terms_json": bool(normalized_terms),
         "terms_count": len(normalized_terms),
+        "unicode_special_char_count": len(unicode_risks.get("unique_special_chars", [])),
+        "unicode_mixed_variant_warnings": unicode_risks.get("mixed_variant_warnings", []),
         "scenario_hints": scenario_hints,
         "resources_yaml_paths": [r["path"] for r in resources_yaml],
         "relevant_env_vars": runtime_caps["relevant_env_vars"][:15],
+        "svg_fast_path_ready": runtime_caps.get("svg_fast_path_ready", False),
         "ocr_ready": any(
             runtime_caps["python_modules"].get(m)
             for m in ("pytesseract", "rapidocr_onnxruntime", "easyocr")

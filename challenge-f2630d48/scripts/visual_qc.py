@@ -13,11 +13,22 @@ without trapping the agent in retry loops.
 
 from __future__ import annotations
 
+import sys
+
+sys.dont_write_bytecode = True
+
 import argparse
 import json
 import shutil
+import tempfile
 from pathlib import Path
 from typing import Any
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from unicode_typography import fold_confusables
 
 
 MODE_DRIFT_THRESHOLDS = {
@@ -195,7 +206,13 @@ def make_compare_sheet(orig_rgb: Any, cand_rgb: Any, diff_l1: Any, out_path: Pat
     sheet.save(out_path, format="PNG")
 
 
-def make_crops_sheet(orig_rgb: Any, cand_aligned_rgb: Any, boxes: list[tuple[float, float, float, float]], out_path: Path) -> None:
+def make_crops_sheet(
+    orig_rgb: Any,
+    cand_aligned_rgb: Any,
+    boxes: list[tuple[float, float, float, float]],
+    out_path: Path,
+    box_titles: list[str] | None = None,
+) -> None:
     from PIL import Image, ImageDraw  # type: ignore
 
     if not boxes:
@@ -216,9 +233,10 @@ def make_crops_sheet(orig_rgb: Any, cand_aligned_rgb: Any, boxes: list[tuple[flo
         scale = min(2.0, col_w / float(max(1, cw)))
         nw, nh = max(60, int(round(cw * scale))), max(40, int(round(ch * scale)))
         nh = min(nh, 420)
+        prefix = f"{box_titles[idx - 1]}  |  " if (box_titles and idx - 1 < len(box_titles)) else f"Region #{idx}  "
         rows_img.append(
             (
-                f"Region #{idx}  box=({x0:.2f}, {y0:.2f}, {x1:.2f}, {y1:.2f})  orig_px={cw}x{ch}",
+                f"{prefix}box=({x0:.2f}, {y0:.2f}, {x1:.2f}, {y1:.2f})  orig_px={cw}x{ch}",
                 c_orig.resize((nw, nh), Image.Resampling.LANCZOS),
                 c_cand.resize((nw, nh), Image.Resampling.LANCZOS),
             )
@@ -244,6 +262,152 @@ def make_crops_sheet(orig_rgb: Any, cand_aligned_rgb: Any, boxes: list[tuple[flo
     sheet.save(out_path, format="PNG")
 
 
+def _srgb_luminance(rgb: tuple[int, int, int]) -> float:
+    lin = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in (c / 255.0 for c in rgb)]
+    return float(0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2])
+
+
+def _expected_text_from_label(item: dict[str, Any], lang: str) -> str:
+    if isinstance(item.get("expected"), str) and item["expected"].strip():
+        return item["expected"].strip()
+    if lang in ("bilingual", "zh-en"):
+        parts = [str(item[k]).strip() for k in ("zh", "en") if item.get(k)]
+        return " ".join(parts)
+    if lang == "en-zh":
+        parts = [str(item[k]).strip() for k in ("en", "zh") if item.get(k)]
+        return " ".join(parts)
+    if lang in ("zh", "en") and item.get(lang):
+        return str(item[lang]).strip()
+    for k in ("zh", "en", "target"):
+        if item.get(k):
+            return str(item[k]).strip()
+    return ""
+
+
+def run_per_box_checks(
+    plan_path: str,
+    orig_rgb: Any,
+    cand_aligned: Any,
+    changed_mask: Any,
+    skip_ocr: bool,
+    warnings: list[str],
+    suggested_fixes: list[str],
+) -> tuple[list[dict[str, Any]], list[tuple[float, float, float, float]], list[str]]:
+    """Run per-ID box change, edge-clipping, contrast, and anti-swap OCR checks."""
+    import numpy as np
+    from PIL import Image  # type: ignore
+
+    plan = json.loads(Path(plan_path).read_text(encoding="utf-8", errors="replace"))
+    lang = str(plan.get("language") or "")
+    labels = plan.get("labels") or []
+    w, h = orig_rgb.size
+    arr_c = np.asarray(cand_aligned, dtype=np.int16)
+
+    per_box: list[dict[str, Any]] = []
+    norm_boxes: list[tuple[float, float, float, float]] = []
+    titles: list[str] = []
+    ocr_enabled = not skip_ocr
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = Path(tmpdir)
+        for idx, item in enumerate(labels):
+            if not isinstance(item, dict) or not isinstance(item.get("box"), list) or len(item["box"]) != 4:
+                continue
+            lid = str(item.get("id") or f"L{idx + 1:02d}")
+            bx, by, bw, bh = [int(v) for v in item["box"]]
+            x0, y0 = max(0, bx), max(0, by)
+            x1, y1 = min(w, bx + bw), min(h, by + bh)
+            if x1 <= x0 or y1 <= y0:
+                continue
+            before = str(item.get("before") or "").strip()
+            expected = _expected_text_from_label(item, lang)
+
+            box_chg_pct = round(float(changed_mask[y0:y1, x0:x1].mean()) * 100.0, 2)
+            if before and expected and before != expected and box_chg_pct < 0.05:
+                warnings.append(f"Box '{lid}' had <0.05% pixel change; target edit may have been skipped.")
+                suggested_fixes.append(f"Verify box '{lid}' changed from '{before}' to '{expected}'.")
+
+            # Estimate perimeter background & peak contrast + 1px inner border ink risk
+            sub = arr_c[y0:y1, x0:x1]
+            ring = np.concatenate([sub[0, :], sub[-1, :], sub[:, 0], sub[:, -1]], axis=0)
+            bg_med = np.median(ring, axis=0)
+            dists = np.abs(sub - bg_med).mean(axis=2)
+            ink_edge = bool(
+                (dists[0, :] > 25).any()
+                or (dists[-1, :] > 25).any()
+                or (dists[:, 0] > 25).any()
+                or (dists[:, -1] > 25).any()
+            )
+            if ink_edge:
+                warnings.append(f"Box '{lid}' shows ink touching 1px inner border (potential overflow/clipping).")
+
+            back_lum = _srgb_luminance(tuple(int(v) for v in np.clip(bg_med, 0, 255))) + 0.05
+            # Peak contrast pixel inside box
+            max_idx = int(np.argmax(dists))
+            py, px = divmod(max_idx, sub.shape[1])
+            fg_lum = _srgb_luminance(tuple(int(v) for v in np.clip(sub[py, px], 0, 255))) + 0.05
+            peak_contrast = round(max(back_lum, fg_lum) / min(back_lum, fg_lum), 2)
+            if peak_contrast < 3.0:
+                warnings.append(f"Box '{lid}' low peak contrast ({peak_contrast}); inspect readability.")
+
+            box_ocr_txt = ""
+            box_ocr_status = "skipped"
+            if ocr_enabled:
+                crop_im = cand_aligned.crop((x0, y0, x1, y1))
+                cw_i, ch_i = crop_im.size
+                up = crop_im.resize((max(32, cw_i * 2), max(32, ch_i * 2)), Image.Resampling.LANCZOS)
+                crop_p = tmp / f"box_{idx}.png"
+                up.save(crop_p, format="PNG")
+                ores = try_ocr(crop_p)
+                box_ocr_status = str(ores.get("status"))
+                if box_ocr_status == "ok":
+                    box_ocr_txt = str(ores.get("text") or "").strip()
+                elif box_ocr_status == "unavailable":
+                    ocr_enabled = False
+
+            per_box.append(
+                {
+                    "id": lid,
+                    "box": [x0, y0, x1 - x0, y1 - y0],
+                    "before": before,
+                    "expected": expected,
+                    "changed_pixel_pct": box_chg_pct,
+                    "ink_touching_border": ink_edge,
+                    "peak_contrast": peak_contrast,
+                    "ocr_status": box_ocr_status,
+                    "ocr_text": box_ocr_txt,
+                }
+            )
+            norm_boxes.append((round(x0 / w, 4), round(y0 / h, 4), round(x1 / w, 4), round(y1 / h, 4)))
+            titles.append(f"[{lid}]")
+
+    # Anti-swap cross-check across all boxes when per-box OCR text is available
+    for i, rec_i in enumerate(per_box):
+        if rec_i["ocr_status"] != "ok":
+            continue
+        obs_folded = fold_confusables(rec_i["ocr_text"]).lower().replace(" ", "")
+        exp_i = rec_i["expected"]
+        exp_i_folded = fold_confusables(exp_i).lower().replace(" ", "") if exp_i else ""
+        matched_self = bool(exp_i_folded and exp_i_folded in obs_folded)
+        if exp_i and not matched_self:
+            for j, rec_j in enumerate(per_box):
+                if i == j or not rec_j["expected"]:
+                    continue
+                exp_j_folded = fold_confusables(rec_j["expected"]).lower().replace(" ", "")
+                if exp_j_folded and exp_j_folded in obs_folded:
+                    rec_i["swapped_with"] = rec_j["id"]
+                    warnings.append(
+                        f"SWAPPED_LABELS_SUSPECTED: Box '{rec_i['id']}' OCR text '{rec_i['ocr_text']}' "
+                        f"matches expected text of '{rec_j['id']}' instead of '{rec_i['id']}'!"
+                    )
+                    suggested_fixes.append(
+                        f"Verify label assignment in qc_crops.png: '{rec_i['id']}' vs '{rec_j['id']}' may be swapped."
+                    )
+                    break
+
+    return per_box, norm_boxes, titles
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Advisory visual QC for G04 scientific figure editing.")
     parser.add_argument("--original", required=True, help="Path to original figure PNG")
@@ -251,6 +415,7 @@ def main() -> int:
     parser.add_argument("--out-dir", default="/app/work/qc", help="Output directory for QC images and JSON report")
     parser.add_argument("--mode", default="auto", choices=sorted(MODE_DRIFT_THRESHOLDS.keys()), help="Edit mode for drift heuristic")
     parser.add_argument("--rois", default="", help="Optional semicolon-separated normalized ROIs: x0,y0,x1,y1;...")
+    parser.add_argument("--plan", default="", help="Optional plan.json with labeled pixel boxes for per-ID anti-swap QC")
     parser.add_argument("--must-contain", nargs="*", default=[], help="Optional target strings to verify if OCR is available")
     parser.add_argument("--must-not-contain", nargs="*", default=[], help="Optional obsolete/deleted strings that should be absent")
     parser.add_argument("--skip-ocr", action="store_true", help="Skip optional OCR check")
@@ -384,6 +549,16 @@ def main() -> int:
         warnings.append(f"Outer 3px border changed by {edge_changed_pct}%; check for edge clipping or canvas shift.")
         suggested_fixes.append("Ensure adequate outer margin so titles and edge labels are not clipped.")
 
+    # Optional per-box anti-swap, edge-clipping, and contrast checks when --plan is provided
+    per_box_checks: list[dict[str, Any]] = []
+    plan_norm_boxes: list[tuple[float, float, float, float]] = []
+    plan_titles: list[str] = []
+    if args.plan and Path(args.plan).is_file():
+        per_box_checks, plan_norm_boxes, plan_titles = run_per_box_checks(
+            args.plan, orig_rgb, cand_aligned, changed_mask, args.skip_ocr, warnings, suggested_fixes
+        )
+        report["per_box_checks"] = per_box_checks
+
     # Generate diagnostic sheets
     compare_path = out_dir / "qc_compare.png"
     header = f"QC [{args.mode}] | Orig {ow}x{oh} vs Cand {cw}x{ch} | Changed: {changed_pct}% | Major: {major_pct}%"
@@ -391,10 +566,10 @@ def main() -> int:
 
     user_rois = parse_rois(args.rois)
     auto_boxes = find_changed_boxes(changed_mask, max_boxes=4)
-    crop_boxes = user_rois if user_rois else auto_boxes
+    crop_boxes = user_rois if user_rois else (plan_norm_boxes if plan_norm_boxes else auto_boxes)
     crops_path = out_dir / "qc_crops.png"
     if crop_boxes:
-        make_crops_sheet(orig_rgb, cand_aligned, crop_boxes, crops_path)
+        make_crops_sheet(orig_rgb, cand_aligned, crop_boxes, crops_path, box_titles=plan_titles if crop_boxes == plan_norm_boxes else None)
 
     report["artifacts"] = {
         "compare_sheet": str(compare_path),
@@ -408,13 +583,22 @@ def main() -> int:
         ocr_summary: dict[str, Any] = {"status": ocr_res.get("status"), "backend": ocr_res.get("backend")}
         if ocr_res.get("status") == "ok":
             txt = ocr_res.get("text") or ""
+            txt_folded = fold_confusables(txt)
             ocr_summary["line_count"] = ocr_res.get("line_count", 0)
             ocr_summary["sample_text"] = txt[:600]
             if args.must_contain:
                 missing = [s for s in args.must_contain if s not in txt]
-                ocr_summary["must_contain_missing_in_ocr"] = missing
-                if missing:
-                    warnings.append(f"OCR did not find expected strings (verify visually in qc_crops.png): {missing}")
+                confusable_only = [s for s in missing if fold_confusables(s) in txt_folded]
+                hard_missing = [s for s in missing if s not in confusable_only]
+                ocr_summary["must_contain_missing_in_ocr"] = hard_missing
+                if confusable_only:
+                    ocr_summary["must_contain_confusable_matches"] = confusable_only
+                    warnings.append(
+                        f"Confusable Unicode check: {confusable_only} matched only after folding (e.g. μ/µ or −/-); "
+                        "verify exact glyph shape in qc_crops.png."
+                    )
+                if hard_missing:
+                    warnings.append(f"OCR did not find expected strings (verify visually in qc_crops.png): {hard_missing}")
             if args.must_not_contain:
                 present = [s for s in args.must_not_contain if s in txt]
                 ocr_summary["must_not_contain_found_in_ocr"] = present
