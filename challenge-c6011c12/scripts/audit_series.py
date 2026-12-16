@@ -25,17 +25,25 @@ def check_png_visual(png_path: Path) -> dict[str, Any]:
     raw = png_path.read_bytes()
     info["bytes"] = len(raw)
     info["valid_png_header"] = raw[:8] == b"\x89PNG\r\n\x1a\n"
+    if not info["valid_png_header"]:
+        return info
     try:
         from PIL import Image  # type: ignore
+    except ImportError:
+        info["decode_status"] = "unavailable"
+        return info
 
+    try:
         with Image.open(png_path) as im:
             rgb = im.convert("RGB")
             info["dimensions"] = list(rgb.size)
             extrema = rgb.getextrema()
             # Flat/blank check: every channel min == max
             info["is_blank"] = all(lo == hi for lo, hi in extrema)
-    except Exception:
-        pass
+        info["decode_status"] = "ok"
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
+        info["decode_status"] = "failed"
+        info["decode_error"] = str(exc)
     return info
 
 
@@ -253,6 +261,10 @@ def main() -> None:
             errors.append(f"Missing PNG preview: {pr}")
         elif not pchk.get("valid_png_header"):
             errors.append(f"Invalid PNG header: {pr}")
+        elif pchk.get("decode_status") == "failed":
+            errors.append(f"Cannot decode PNG preview: {pr}: {pchk['decode_error']}")
+        elif pchk.get("decode_status") == "unavailable":
+            warnings.append(f"PNG preview decoding not verified (Pillow unavailable): {pr}")
         elif pchk.get("is_blank"):
             errors.append(f"Blank/flat PNG preview: {pr}")
 
