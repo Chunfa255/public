@@ -6,7 +6,7 @@
 
 ## 1. Illustrative Input Table (Embedded CSV)
 
-Suppose `/input/catalyst_trials.csv` contains 10 synthetic observations with a sentinel missing value (`-999`), a censored below-LOD value (`<0.05`), a true zero (`0`), a near-duplicate sample ID (`"S-02 "` vs `"s-02"`), and a high-value outlier:
+Suppose `/input/catalyst_trials.csv` contains 11 raw rows (10 unique samples + 1 near-duplicate ID `"s-02 "` vs `"S-02"`) with a sentinel missing value (`-999`), a censored below-LOD value (`<0.05`), a true zero (`0`), and a high-value outlier:
 
 ```csv
 sample_id,group,yield_mg_L,temp_C
@@ -73,7 +73,7 @@ python3 "$SKILL_DIR/scripts/audit_output.py" --case-brief /app/work/case_brief.j
 {
   "status": "ok",
   "raw_shape": [11, 4],
-  "cleaned_shape": [10, 7],
+  "cleaned_shape": [10, 8],
   "rows_removed_total": 1,
   "missing_summary": {
     "yield_mg_L": {
@@ -100,19 +100,21 @@ python3 "$SKILL_DIR/scripts/audit_output.py" --case-brief /app/work/case_brief.j
   "status": "ok",
   "analyses": {
     "group_yield": {
+      "comparison_direction": "CatalystA - Control",
       "routing_reason": "Normality rejected or small/zero-variance sample detected; non-parametric Mann-Whitney U selected as primary with Welch's t reported as sensitivity.",
-      "primary_test": {"method": "mann_whitney_u", "statistic": 0.0, "p_value": 0.028571},
-      "effect_sizes": {"hedges_g": -1.498212, "cliffs_delta": -1.0}
+      "primary_test": {"method": "mann_whitney_u", "statistic": 16.0, "p_value": 0.028571},
+      "effect_sizes": {"hedges_g": 1.220585, "cliffs_delta": 1.0}
     }
   },
   "facts": {
     "group.yield_mg_L_by_group.p_value": {"value": 0.028571, "unit": "p"},
-    "group.yield_mg_L_by_group.cliffs_delta": {"value": -1.0, "unit": "delta"}
+    "group.yield_mg_L_by_group.hedges_g": {"value": 1.220585, "unit": "SD"},
+    "group.yield_mg_L_by_group.cliffs_delta": {"value": 1.0, "unit": "delta"}
   }
 }
 ```
 
 ### Advisory Output Audit Excerpt (`/app/work/output_audit.json`)
 ```text
-[audit_output] files=3 advisories(high=0, med=0) backfill=6/6 -> /app/work/output_audit.json
+[audit_output] files=3 advisories(high=0, med=0) backfill=8/8 -> /app/work/output_audit.json
 ```

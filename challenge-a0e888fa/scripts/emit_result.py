@@ -8,7 +8,9 @@ import sys
 sys.dont_write_bytecode = True
 
 import argparse
+import importlib.metadata
 import json
+import platform
 import shutil
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -22,6 +24,7 @@ from common import (  # noqa: E402
     atomic_write_text,
     parse_output_contract,
     read_json_safe,
+    sha256_file,
 )
 
 
@@ -82,9 +85,9 @@ def _select_artifact_for_contract(
         ("duplicate_groups", any(k in key_l or k in exp_l for k in ("dup", "duplicate"))),
         ("mapping_tables", any(k in key_l or k in exp_l for k in ("mapping", "unit_map", "lookup"))),
         ("rules_config", any(k in key_l or k in exp_l for k in ("rule", "config"))),
+        ("audit_report", ("audit" in key_l or "audit" in exp_l) and exp_ext not in (".md", ".txt", ".csv", ".tsv", ".jsonl")),
         ("quality_report", (any(k in key_l or k in exp_l for k in ("report", "quality", "qc_report")) or exp_ext == ".md") and exp_ext not in (".csv", ".tsv", ".json", ".jsonl")),
         ("cleaned_table", any(k in key_l or k in exp_l for k in ("clean", "table", "data", "dataset", "csv")) or exp_ext == ".csv"),
-        ("audit_report", "audit" in key_l or "audit" in exp_l),
     ]
 
     chosen: Optional[Path] = None
@@ -187,8 +190,34 @@ def main() -> int:
     tag_arg = f" --tag {args.tag.strip()}" if args.tag.strip() else ""
     extra_tag_args = "".join(f" --extra-tag {t.strip()}" for t in args.extra_tag if t.strip())
 
+    try:
+        openpyxl_ver: Optional[str] = importlib.metadata.version("openpyxl")
+    except importlib.metadata.PackageNotFoundError:
+        openpyxl_ver = None
+    py_ver = platform.python_version()
+
+    output_sha256: Dict[str, Dict[str, Any]] = {}
+    for role_k, p_obj in (
+        ("cleaned_table", output_csv),
+        ("flagged_table", flagged_csv),
+        ("quality_report", report_md),
+        ("rules_config", rules_json),
+        ("mapping_tables", mapping_json),
+    ):
+        if p_obj.exists() and p_obj.is_file():
+            output_sha256[role_k] = {
+                "filename": p_obj.name,
+                "bytes": p_obj.stat().st_size,
+                "sha256": sha256_file(p_obj),
+            }
+
     repro_lines = [
         f"# Reproducibility & Audit Log (`{case_id}`)",
+        "",
+        "## Environment & Determinism",
+        f"- Python: `{py_ver}` (stdlib `csv`, `decimal`, `json`, `unicodedata`)",
+        f"- `openpyxl`: `{openpyxl_ver or 'not_installed'}`",
+        "- Execution mode: `deterministic_decimal_no_rng` (zero stochastic sampling or statistical imputation)",
         "",
         "## Input Snapshots (SHA-256)",
     ]
@@ -197,6 +226,13 @@ def main() -> int:
             repro_lines.append(f"- `{s['relpath']}` (UNREADABLE: `{s['error']}`)")
         else:
             repro_lines.append(f"- `{s['relpath']}` (`{s['bytes']}` bytes, sha256=`{s['sha256']}`)")
+
+    repro_lines.extend(["", "## Output Deliverables (SHA-256)"])
+    if output_sha256:
+        for role_k, meta in output_sha256.items():
+            repro_lines.append(f"- `{role_k}` (`{meta['filename']}`, `{meta['bytes']}` bytes, sha256=`{meta['sha256']}`)")
+    else:
+        repro_lines.append("- None found on disk at emission time.")
 
     repro_lines.extend(["", "## Rerun Commands", "```bash", 'SKILL_DIR="${SKILL_DIR:-/skills/weekly-skill}"'])
     repro_lines.append(f'python3 -B "$SKILL_DIR/scripts/inspect_inputs.py" --input-dir "{in_dir_str}" --work-dir "{work_dir_str}"')
@@ -290,6 +326,13 @@ def main() -> int:
             "duplicate_groups_json": str(dup_path) if dup_path.exists() else None,
             "cell_audit_events": cell_events,
             "dropped_rows_total": int(summary.get("dropped_rows_total", dup_dropped)),
+            "action_counts": summary.get("action_counts") or {},
+        },
+        "reproducibility": {
+            "python_version": py_ver,
+            "openpyxl_version": openpyxl_ver,
+            "determinism": "exact_decimal_no_rng",
+            "output_sha256": output_sha256,
         },
         "compliance_checks": {
             "row_count_consistent": bool(audit.get("row_count_consistent", False)),

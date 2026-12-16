@@ -56,16 +56,35 @@
       "effect_sizes": ["epsilon-squared", "Pairwise Cliff's delta"]
     },
     {
+      "design": "Paired two-condition comparison (before/after or matched pairs)",
+      "condition": "Paired differences normal (p >= 0.05) vs non-normal / small n",
+      "primary_test": "Paired t-test (normal differences) or Wilcoxon signed-rank test (non-normal/skewed)",
+      "effect_sizes": ["Cohen's dz", "Rank-biserial r", "Mean/Median difference (95% CI)"],
+      "chart_recommendation": "Paired slope plot showing individual trajectories + mean overlay"
+    },
+    {
+      "design": "Categorical association (r x c contingency table)",
+      "condition": "2x2 with min expected count < 5 or n < 40 vs larger well-populated table",
+      "primary_test": "Fisher's exact test (sparse/small 2x2) or Pearson chi-square test",
+      "effect_sizes": ["Cramer's V", "Odds ratio with 95% CI (Haldane-Anscombe +0.5 correction if any cell is 0)"]
+    },
+    {
+      "design": "One-sample comparison against reference mu0",
+      "condition": "Sample normal (p >= 0.05) vs non-normal / small n",
+      "primary_test": "One-sample t-test (normal) or Wilcoxon signed-rank test (non-normal)",
+      "effect_sizes": ["Cohen's d", "Mean/Median difference vs mu0 with sample 95% CI"]
+    },
+    {
       "design": "Continuous association (bivariate / multivariate)",
       "condition": "Linearity + approximate bivariate normality vs monotonic/skewed",
-      "primary_test": "Report both Pearson r (Fisher-z 95% CI) and Spearman rho with Holm & BH-FDR adjustment",
+      "primary_test": "Report both Pearson r (Fisher-z 95% CI) and Spearman rho with Holm & BH-FDR adjustment across valid tested pairs only",
       "chart_recommendation": "Scatter plot with OLS trend + 95% CI band, or annotated Spearman correlation heatmap"
     },
     {
       "design": "Continuous prediction / modeling",
       "condition": "n > p + 2 continuous features",
-      "primary_test": "OLS multiple linear regression with t-tests, 95% CIs, R^2, adj-R^2, RMSE, MAE",
-      "mandatory_diagnostics": ["Residual Shapiro-Wilk normality", "Breusch-Pagan heteroscedasticity", "Predictor VIF multicollinearity"]
+      "primary_test": "OLS multiple linear regression (SVD-stabilized) with t-tests, 95% CIs, R^2, adj-R^2, RMSE, MAE",
+      "mandatory_diagnostics": ["Residual Shapiro-Wilk normality", "Breusch-Pagan heteroscedasticity", "Predictor VIF & condition number multicollinearity", "Cook's distance influential points (> 4/n)"]
     }
   ]
 }

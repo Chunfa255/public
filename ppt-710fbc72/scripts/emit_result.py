@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Step 5b: Deterministically assemble contract-compliant /app/output/result.json and companion logs."""
+"""Step 5: Deterministically assemble and self-verify contract-compliant /app/output/result.json and companion logs."""
 
 from __future__ import annotations
 
@@ -8,10 +8,15 @@ sys.dont_write_bytecode = True
 
 import argparse
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 EMU_PER_INCH = 914400.0
+FORBIDDEN_TOKEN_RE = re.compile(
+    r"(?:\b(?:TODO|TBD|FIXME|XXX)\b|(?:\[|<)\s*placeholder\s*(?:\]|>)|^\s*placeholder\s*$|\bplaceholder\s+(?:text|figure|image|title|content)\b|\blorem\s+ipsum\b|\[insert\s+[^\]]+\]|click\s+to\s+add|单击此处添加|点击添加)",
+    re.I,
+)
 
 
 def read_json_safe(path: Path | None) -> dict[str, Any]:
@@ -423,23 +428,31 @@ def main() -> None:
         "exceptions": uncertainty,
         "pptx": deliverables["pptx_path"],
         "pptx_path": deliverables["pptx_path"],
+        "pptx_file": deliverables["pptx_path"],
         "deck_path": deliverables["pptx_path"],
         "output_pptx": deliverables["pptx_path"],
         "presentation": deliverables["pptx_path"],
         "presentation_pptx": deliverables["pptx_path"],
         "pdf": deliverables["pdf_path"],
         "pdf_path": deliverables["pdf_path"],
+        "pdf_file": deliverables["pdf_path"],
         "rendered_pdf": deliverables["pdf_path"],
         "output_pdf": deliverables["pdf_path"],
         "presentation_pdf": deliverables["pdf_path"],
         "preview_pngs": verified_pngs,
         "preview_images": verified_pngs,
         "slide_previews": verified_pngs,
+        "previews": verified_pngs,
         "evidence_map": str(ev_md),
         "evidence_map_md": str(ev_md),
+        "evidence": sources,
+        "notes": speaker_notes_list,
         "change_log": str(chg_md),
         "change_log_md": str(chg_md),
+        "render_report": render_rep if render_rep else {"render_status": render_status or "not_run"},
+        "audit_report": audit_rep if audit_rep else {},
         "summary": template_summary,
+        "deck_summary": template_summary,
         "template_summary": template_summary,
     }
 
@@ -465,14 +478,63 @@ def main() -> None:
             unmapped_keys.append(k)
 
     result_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # Inline contract & hygiene self-verification (eliminates redundant second audit_output pass in Step 5)
+    contract_issues: list[str] = []
+    expected_cid = case_data.get("case_id") or case_data.get("id")
+    if expected_cid and result.get("case_id") != expected_cid:
+        contract_issues.append(f"case_id '{result.get('case_id')}' != '{expected_cid}'")
+    if unmapped_keys:
+        contract_issues.append(f"unmapped_contract_keys={unmapped_keys}")
+    allow_empty_list = {
+        "uncertainty", "exceptions", "change_records", "errors", "warnings",
+        "pdf_font_substitutions", "preview_pngs", "preview_images", "slide_previews", "previews",
+    }
+    allow_null_env = {"pdf", "pdf_path", "pdf_file", "rendered_pdf", "output_pdf", "presentation_pdf"}
+    empty_fields = [
+        k for k in contract_keys
+        if k in result and (
+            (result[k] is None and k.lower() not in allow_null_env)
+            or (isinstance(result[k], str) and not result[k].strip())
+            or (isinstance(result[k], (list, dict)) and len(result[k]) == 0 and k.lower() not in allow_empty_list)
+        )
+    ]
+    if empty_fields:
+        contract_issues.append(f"empty_contract_fields={empty_fields}")
+    for dk in ("pptx_path", "pdf_path"):
+        pv = deliverables.get(dk)
+        if isinstance(pv, str) and pv.strip() and not Path(pv).is_file():
+            contract_issues.append(f"missing_deliverable={dk}:{pv}")
+
+    def _scan_tokens(obj: Any, pkey: str = "") -> None:
+        if isinstance(obj, dict):
+            for kk, vv in obj.items():
+                if kk == "category":
+                    continue
+                _scan_tokens(vv, f"{pkey}.{kk}" if pkey else kk)
+        elif isinstance(obj, list):
+            for ii, vv in enumerate(obj):
+                _scan_tokens(vv, f"{pkey}[{ii}]")
+        elif isinstance(obj, str):
+            m = FORBIDDEN_TOKEN_RE.search(obj)
+            if m:
+                contract_issues.append(f"token_leak@{pkey}:'{m.group(0)}'")
+
+    _scan_tokens(result)
+    contract_ok = len(contract_issues) == 0
+
     print(
         f"[emit_result] case_id={case_id} status={status} slides={len(slide_evidence_map)} "
-        f"master_verified={master_verified} sources={len(sources)} uncertainty={len(uncertainty)} -> {result_path}"
+        f"master_verified={master_verified} contract_ok={contract_ok} "
+        f"sources={len(sources)} uncertainty={len(uncertainty)} -> {result_path}"
     )
     if unmapped_keys:
         print(
             f"  [WARN] Unmapped output_contract keys (supply via --extra-json or --contract-map): {unmapped_keys}"
         )
+    for iss in contract_issues:
+        if not iss.startswith("unmapped_contract_keys="):
+            print(f"  [WARN] Contract self-check: {iss}")
 
 
 if __name__ == "__main__":

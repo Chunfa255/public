@@ -65,7 +65,7 @@ python3 "$SKILL_DIR/scripts/audit_output.py" \
 
 ## Boundaries & Maintenance
 
-- **Read-only raw preservation**: Raw input files and SQLite databases (`?mode=ro`) are never mutated; non-`SELECT`/`WITH` SQL statements are rejected.
-- **No silent zero-fill**: Sentinel missing tokens (`NA`, `-999`, blank) and censored values (`<LOD`, `ND`) are separated from true `0` values.
-- **Advisory auditing**: `audit_output.py` always exits `0` so agents are never locked into unproductive retry loops.
+- **Read-only raw preservation**: Raw input files and SQLite databases (`?mode=ro`) are never mutated; non-`SELECT`/`WITH` or multi-statement SQL queries are rejected.
+- **No silent zero-fill or label wiping**: Sentinel missing tokens (`NA`, `-999`, blank) and censored values (`<LOD`, `ND`) are separated from true `0` values, while protected `--group-cols`/`--id-cols` preserve literal labels (`"None"`, `"NA"`, `"ND"`) across Steps 2–4 and mixed-unit columns are flagged rather than silently merged.
+- **Strict JSON & advisory auditing**: All scripts emit strict RFC 8259 JSON (`allow_nan=False`), set `sys.dont_write_bytecode = True`, and `audit_output.py` always exits `0` so agents are never locked into unproductive retry loops.
 - **Scope**: Focused on reproducible tabular/SQLite scientific analysis, not wet-lab experimental design or prior power calculation.

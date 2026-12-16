@@ -1548,14 +1548,17 @@ def main() -> None:
             pic_ph = find_placeholder(slide, (PP_PLACEHOLDER.PICTURE,), used_phs)
             body_ph_cap = find_placeholder(slide, (PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT), used_phs)
             if pic_ph is not None and is_usable_box(pic_ph, 1.5, 1.0) and figures and bullets and not table_spec and body_ph_cap is not None and is_usable_box(body_ph_cap, 1.5, 0.50):
-                p_box = (pic_ph.left / EMU_PER_INCH, pic_ph.top / EMU_PER_INCH, pic_ph.width / EMU_PER_INCH, pic_ph.height / EMU_PER_INCH)
+                p_top = pic_ph.top / EMU_PER_INCH
+                p_h = max(0.80, min(pic_ph.height / EMU_PER_INCH, max_content_bottom - p_top))
+                p_box = (pic_ph.left / EMU_PER_INCH, p_top, pic_ph.width / EMU_PER_INCH, p_h)
                 sp_p = pic_ph._element
                 if sp_p.getparent() is not None:
                     sp_p.getparent().remove(sp_p)
                 place_figures_in_box(slide, figures, p_box, fonts, palette["caption_rgb"], raster_dir, s_idx, fig_records, change_records, gutter_in=fig_gutter_cfg)
                 rendered_figs.extend(figures)
                 b_top = body_ph_cap.top / EMU_PER_INCH
-                b_h = max(0.50, min(body_ph_cap.height / EMU_PER_INCH, fallback_footer_top - 0.06 - b_top))
+                b_limit = max_content_bottom if (callout_h > 0 and b_top < callout_top) else (fallback_footer_top - 0.06)
+                b_h = max(0.50, min(body_ph_cap.height / EMU_PER_INCH, b_limit - b_top))
                 b_box = (body_ph_cap.left / EMU_PER_INCH, b_top, body_ph_cap.width / EMU_PER_INCH, b_h)
                 used_n = render_zone_content(
                     slide=slide,

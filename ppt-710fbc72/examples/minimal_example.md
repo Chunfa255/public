@@ -44,7 +44,7 @@ python3 -B "$SKILL_DIR/scripts/build_deck.py" \
   --out /app/output/presentation.pptx \
   --manifest /app/work/build_manifest.json
 
-# Step 4: Render PDF & per-slide PNG previews and check actively used PDF fonts
+# Step 4: Render PDF & per-slide PNG previews and run advisory XML/contrast/visual audit
 python3 -B "$SKILL_DIR/scripts/render_deck.py" \
   --pptx /app/output/presentation.pptx \
   --pdf /app/output/presentation.pdf \
@@ -52,7 +52,6 @@ python3 -B "$SKILL_DIR/scripts/render_deck.py" \
   --report /app/work/render_report.json \
   --dpi 150
 
-# Step 5a: Run non-blocking XML + contrast + placeholder + visual audit on the built deck
 python3 -B "$SKILL_DIR/scripts/audit_output.py" \
   --pptx /app/output/presentation.pptx \
   --template /input/target_template.pptx \
@@ -62,7 +61,7 @@ python3 -B "$SKILL_DIR/scripts/audit_output.py" \
   --rules "$SKILL_DIR/resources/layout_rules.json" \
   --out /app/work/audit_report.json
 
-# Step 5b: Emit contract-compliant /app/output/result.json using real audit results (+ evidence_map.md, change_log.md)
+# Step 5: Emit & self-verify contract-compliant /app/output/result.json (+ evidence_map.md, change_log.md)
 python3 -B "$SKILL_DIR/scripts/emit_result.py" \
   --case /input/case.json \
   --case-brief /app/work/case_brief.json \
@@ -71,18 +70,6 @@ python3 -B "$SKILL_DIR/scripts/emit_result.py" \
   --render-report /app/work/render_report.json \
   --audit /app/work/audit_report.json \
   --output-dir /app/output
-
-# Step 5c: Confirm final /app/output/result.json satisfies every /input/case.json output_contract field
-python3 -B "$SKILL_DIR/scripts/audit_output.py" \
-  --pptx /app/output/presentation.pptx \
-  --template /input/target_template.pptx \
-  --manifest /app/work/build_manifest.json \
-  --render-report /app/work/render_report.json \
-  --previews-dir /app/output/previews \
-  --result /app/output/result.json \
-  --case /input/case.json \
-  --rules "$SKILL_DIR/resources/layout_rules.json" \
-  --out /app/work/audit_report.json
 ```
 
 ---

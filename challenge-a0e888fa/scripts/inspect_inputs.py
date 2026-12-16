@@ -41,7 +41,7 @@ BINARY_EXTS = {
 MAX_DICT_KEYS = 20
 MAX_RAGGED_SHOWN = 20
 MAX_EXCEL_SHEETS = 10
-DECIMAL_COMMA_RE = re.compile(r"^[+-]?\d+,\d{1,4}(?:\s*[A-Za-zμµ%°/·\-]+)?$")
+DECIMAL_COMMA_RE = re.compile(r"^[+-]?(?:[1-9]\d{0,2}(?:\.\d{3})+|\d+),\d{1,4}(?:\s*[A-Za-zμµ%°/·\-]+)?$")
 EN_THOUSANDS_INT_RE = re.compile(r"^[+-]?\d{1,3}(?:,\d{3})+(?:\s*[A-Za-zμµ%°/·\-]+)?$")
 
 

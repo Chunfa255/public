@@ -26,6 +26,7 @@ from common import (  # noqa: E402
     parse_censored_value,
     parse_number_and_unit,
     read_json_safe,
+    sha256_file,
 )
 
 
@@ -100,19 +101,54 @@ def main() -> int:
         out_csv = Path(args.cleaned_csv)
         standalone_mode = True
 
+    profile_data: Dict[str, Any] = {}
+    if (work_dir / "case_profile.json").exists():
+        try:
+            profile_data = read_json_safe(work_dir / "case_profile.json")
+        except Exception:
+            profile_data = {}
+
     case_id = args.case_id or (summary.get("case_id") if summary else None)
-    if not case_id and (work_dir / "case_profile.json").exists():
-        case_id = read_json_safe(work_dir / "case_profile.json").get("case_id")
+    if not case_id and profile_data:
+        case_id = profile_data.get("case_id")
     case_id = str(case_id or "UNKNOWN_CASE")
 
-    # Read output CSV verbatim so blank rows are never dropped and headers (e.g. m², µg/mL, ℃) are never NFKC-mutated
-    headers, rows = _read_exact_output_csv(out_csv)
+    # Resolve source and cleaned output SHA-256 checksums for end-to-end provenance
+    source_sha256: Optional[str] = None
+    if summary and summary.get("source_file"):
+        src_p = Path(summary["source_file"])
+        for snap in profile_data.get("snapshots") or []:
+            sp = snap.get("snapshot_path")
+            if sp and Path(sp).name == src_p.name and snap.get("sha256"):
+                source_sha256 = str(snap["sha256"])
+                break
+        if not source_sha256 and src_p.exists() and src_p.is_file():
+            try:
+                source_sha256 = sha256_file(src_p)
+            except OSError:
+                source_sha256 = None
+
+    missing_csv_err: Optional[str] = None
+    output_csv_sha256: Optional[str] = None
+    if not out_csv.exists() or not out_csv.is_file():
+        missing_csv_err = f"missing_cleaned_csv:{out_csv}"
+        headers, rows = [], []
+    else:
+        output_csv_sha256 = sha256_file(out_csv)
+        # Read output CSV verbatim so blank rows are never dropped and headers (e.g. m², µg/mL, ℃) are never NFKC-mutated
+        headers, rows = _read_exact_output_csv(out_csv)
 
     advisories: List[str] = []
     hard_errors: List[str] = []
     row_consistent = True
     header_consistent = True
     expected_out = len(rows)
+
+    if missing_csv_err:
+        advisories.append(missing_csv_err)
+        hard_errors.append(missing_csv_err)
+        row_consistent = False
+        header_consistent = False
 
     if summary is not None and not standalone_mode:
         if len(rows) != summary["output_rows"]:
@@ -181,8 +217,10 @@ def main() -> int:
         below_lod = 0
         above_uloq = 0
         numeric_valid = 0
+        non_numeric_valid = 0
         literal_zero = 0
         numeric_vals: List[Decimal] = []
+        non_missing_counts: Dict[str, int] = {}
 
         for row in rows:
             val = normalize_cell_text(row[col_idx] if col_idx < len(row) else "")
@@ -191,8 +229,9 @@ def main() -> int:
             if not val or val.lower() in eff_token_map or (std_blank_low and val.lower() == std_blank_low):
                 blank_or_missing += 1
             else:
-                # Output CSV values are already dot-normalized; only allow EU comma parse if a comma remains without dots
-                use_eu = decimal_comma_rule and ("," in val) and ("." not in val)
+                # Allow EU-comma parsing for non-unit inline values (e.g. "1.234,5 mg/L") or multi-dot EU integers,
+                # while keeping normalized dot-decimal columns ("0.125", "1.250") strictly dot-decimal.
+                use_eu = decimal_comma_rule and (("," in val) or (val.count(".") >= 2))
                 cens = (
                     parse_censored_value(val, decimal_comma=use_eu)
                     if (col not in date_cols and col not in exclude_miss_cols)
@@ -204,12 +243,15 @@ def main() -> int:
                     else:
                         above_uloq += 1
                 else:
+                    non_missing_counts[val] = non_missing_counts.get(val, 0) + 1
                     dec, _, _ = parse_number_and_unit(val, decimal_comma=use_eu, require_known_unit=True)
                     if dec is not None:
                         numeric_valid += 1
                         numeric_vals.append(dec)
                         if dec == 0:
                             literal_zero += 1
+                    else:
+                        non_numeric_valid += 1
 
         p_stat = post_stats_map.get(col, {})
         pre_stat = pre_stats_map.get(col, {})
@@ -218,6 +260,8 @@ def main() -> int:
         pre_qc_flags = pre_stat.get("qc_flags") or {}
         post_unit_conv = int(p_stat.get("unit_conversions", 0))
         pre_unit_conv = int(pre_stat.get("unit_conversions", 0))
+        post_fmt_norm = int(p_stat.get("format_normalizations", 0))
+        pre_fmt_norm = int(pre_stat.get("format_normalizations", 0))
         reported_pre_miss_total = sum((pre_stat.get("missing_counts") or {}).values())
         reported_pre_zeros = int(pre_stat.get("literal_zeros", 0))
 
@@ -244,6 +288,11 @@ def main() -> int:
                 "max": format_decimal(max(numeric_vals)),
             }
 
+        top_categories: List[List[Any]] = []
+        if numeric_valid == 0 and non_missing_counts:
+            ordered_cats = sorted(non_missing_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:5]
+            top_categories = [[k[:40], v] for k, v in ordered_cats]
+
         recomputed_cols.append({
             "column": col,
             "output_rows": total_rows,
@@ -251,19 +300,24 @@ def main() -> int:
             "post_below_lod": below_lod,
             "post_above_uloq": above_uloq,
             "post_numeric_valid": numeric_valid,
+            "post_non_numeric_valid": non_numeric_valid,
             "post_literal_zeros": literal_zero,
+            "unique_non_empty": len(non_missing_counts),
+            "top_categories": top_categories,
             "missing_rate_pct": round((blank_or_missing + below_lod + above_uloq) / total_rows * 100, 2) if total_rows else 0.0,
             "post_semantic_missing": post_miss_breakdown,
             "post_unit_conversions": post_unit_conv,
+            "post_format_normalizations": post_fmt_norm,
             "post_qc_flag_counts": post_qc_flags,
             "observed_numeric_range": obs_range,
             "pre_dedup_missing_events": reported_pre_miss_total,
             "pre_dedup_literal_zeros": reported_pre_zeros,
+            "pre_dedup_format_normalizations": pre_fmt_norm,
             "unit_conversions": pre_unit_conv,
             "qc_flag_counts": pre_qc_flags,
         })
 
-    if (summary is not None and not standalone_mode and summary["input_rows"] == 0) or (standalone_mode and total_rows == 0):
+    if not missing_csv_err and ((summary is not None and not standalone_mode and summary["input_rows"] == 0) or (standalone_mode and total_rows == 0)):
         advisories.append("empty_input_table")
     if summary is not None and not standalone_mode:
         ragged_total = int(summary.get("ragged_rows_total", len(summary.get("ragged_rows") or [])))
@@ -293,21 +347,38 @@ def main() -> int:
     lines = [
         f"# Data Quality & Provenance Report (`{case_id}`)",
         "",
-        "## 1. Execution & Row Reconciliation",
+        "## 1. Execution, Provenance & Row Reconciliation",
     ]
+    if missing_csv_err:
+        lines.append(f"- **ERROR**: `{missing_csv_err}` (target cleaned CSV does not exist; verification failed)")
     if summary is not None and not standalone_mode:
+        src_sha_note = f", `sha256={source_sha256}`" if source_sha256 else ""
+        out_sha_note = f", `sha256={output_csv_sha256}`" if output_csv_sha256 else ", `sha256=MISSING`"
         lines.extend([
-            f"- **Source file**: `{Path(summary['source_file']).name}` (`encoding={summary['source_encoding']}`, `delimiter={summary['source_delimiter']!r}`)",
-            f"- **Cleaned output CSV**: `{out_csv.name}` (`UTF-8`, `,`-delimited)",
-            f"- **Row reconciliation**: `{summary['input_rows']}` input rows - `{summary.get('footer_rows_dropped', 0)}` footer rows - `{summary['dropped_duplicate_rows']}` dropped duplicate rows = **`{total_rows}` output rows** (`consistent={expected_out == total_rows}`)",
+            f"- **Source file**: `{Path(summary['source_file']).name}` (`encoding={summary['source_encoding']}`, `delimiter={summary['source_delimiter']!r}`{src_sha_note})",
+            f"- **Cleaned output CSV**: `{out_csv.name}` (`UTF-8`, `,`-delimited{out_sha_note})",
+            f"- **Row reconciliation**: `{summary['input_rows']}` input rows - `{summary.get('footer_rows_dropped', 0)}` footer rows - `{summary['dropped_duplicate_rows']}` dropped duplicate rows = **`{total_rows}` output rows** (`consistent={row_consistent}`)",
             f"- **Duplicate groups detected**: `{summary['duplicate_group_count']}`",
             f"- **Cell audit events recorded**: `{summary['cell_audit_events']}`",
         ])
+        act_counts = summary.get("action_counts") or {}
+        if act_counts:
+            top_acts = ", ".join(f"{k}={v}" for k, v in sorted(act_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:10])
+            lines.append(f"- **Transformation breakdown**: {top_acts}")
+        src_warns = summary.get("source_warnings") or []
+        if src_warns or summary.get("ragged_rows_total") or summary.get("skipped_preamble_rows"):
+            fault_bits = list(src_warns[:8])
+            if summary.get("skipped_preamble_rows"):
+                fault_bits.append(f"preamble_rows_skipped={len(summary['skipped_preamble_rows'])}")
+            if summary.get("ragged_rows_total"):
+                fault_bits.append(f"ragged_rows={summary['ragged_rows_total']}")
+            lines.append(f"- **Storage/encoding faults diagnosed**: `{', '.join(str(x) for x in fault_bits)}`")
     else:
+        out_sha_note = f", `sha256={output_csv_sha256}`" if output_csv_sha256 else ", `sha256=MISSING`"
         lines.extend([
             "- **Verification mode**: Standalone / hybrid CSV audit (recomputed directly from final output CSV)",
-            f"- **Cleaned output CSV**: `{out_csv.name}` (`UTF-8`, `,`-delimited)",
-            f"- **Verified output rows**: `{total_rows}` across `{len(headers)}` columns",
+            f"- **Cleaned output CSV**: `{out_csv.name}` (`UTF-8`, `,`-delimited{out_sha_note})",
+            f"- **Verified output rows**: `{total_rows}` across `{len(headers)}` columns (`consistent={row_consistent}`)",
         ])
     lines.extend([
         "- **Statistical imputation policy**: Disabled (`0` inferred population parameters or mean/median/regression-filled values)",
@@ -327,21 +398,100 @@ def main() -> int:
 
     lines.extend([
         "",
-        "## 3. Semantic Missingness & Observed Numeric Bounds (Non-Imputing)",
+        "## 3. Before/After Changes, Semantic Missingness, Numeric Bounds & Categorical Profiles",
         "",
     ])
-    any_sem_or_range = False
+    any_col_detail = False
     for c in recomputed_cols:
-        sem_parts = ", ".join(f"{k}={v}" for k, v in sorted(c["post_semantic_missing"].items())) if c["post_semantic_missing"] else "none"
+        parts: List[str] = []
+        if c["post_semantic_missing"]:
+            sem_parts = ", ".join(f"{k}={v}" for k, v in sorted(c["post_semantic_missing"].items()))
+            parts.append(f"semantic_missing=[{sem_parts}]")
         rng = c["observed_numeric_range"]
-        rng_str = f"min={rng['min']}, median={rng['median']}, max={rng['max']}" if rng else "non-numeric / all missing"
-        if c["post_semantic_missing"] or rng:
-            any_sem_or_range = True
-            lines.append(f"- `{c['column']}`: semantic_missing=[{sem_parts}]; observed_valid=[{rng_str}]")
-    if not any_sem_or_range:
-        lines.append("- No numeric ranges or semantic missing codes observed.")
+        if rng:
+            num_note = f"min={rng['min']}, median={rng['median']}, max={rng['max']}"
+            if c["post_non_numeric_valid"]:
+                num_note += f", non_numeric_remaining={c['post_non_numeric_valid']}"
+            parts.append(f"observed_numeric=[{num_note}]")
+        elif c["top_categories"]:
+            top_str = ", ".join(f"{val!r}:{cnt}" for val, cnt in c["top_categories"])
+            parts.append(f"categorical=[unique={c['unique_non_empty']}, top=({top_str})]")
+        elif c["output_rows"] > 0:
+            parts.append("all_missing_or_censored")
 
-    lines.extend(["", "## 4. Duplicate & Near-Duplicate Groups", ""])
+        delta_bits: List[str] = []
+        if c["pre_dedup_missing_events"] != (c["post_missing_or_blank"] + c["post_below_lod"] + c["post_above_uloq"]) and c["pre_dedup_missing_events"]:
+            delta_bits.append(f"pre_dedup_miss={c['pre_dedup_missing_events']}")
+        if c["unit_conversions"]:
+            delta_bits.append(f"unit_conv_pre={c['unit_conversions']}/post={c['post_unit_conversions']}")
+        if c["pre_dedup_format_normalizations"]:
+            delta_bits.append(f"fmt_norm_pre={c['pre_dedup_format_normalizations']}/post={c['post_format_normalizations']}")
+        if delta_bits:
+            parts.append(f"changes=[{', '.join(delta_bits)}]")
+
+        if parts:
+            any_col_detail = True
+            lines.append(f"- `{c['column']}`: {'; '.join(parts)}")
+    if not any_col_detail:
+        lines.append("- No column distributions or semantic missing codes observed.")
+
+    lines.extend(["", "## 4. Applied Cleaning Rules & Decision Rationale", ""])
+    if rules and not standalone_mode:
+        if rules.get("column_renames"):
+            ren_str = ", ".join(f"`{k}` -> `{v}`" for k, v in list((rules.get("column_renames") or {}).items())[:20])
+            lines.append(f"- **Column renames (applied first)**: {ren_str}")
+        miss_r = rules.get("missing_semantics") or {}
+        excl = miss_r.get("exclude_columns") or []
+        custom_toks = list((miss_r.get("token_map") or {}).items())[:15]
+        lines.append(
+            f"- **Missingness policy**: `use_default_tokens={bool(miss_r.get('use_default_tokens', True))}`, "
+            f"`preserve_zero_literal={bool(miss_r.get('preserve_zero_literal', True))}`, "
+            f"`standardized_blank={miss_r.get('standardized_blank_for_missing', '')!r}`"
+            + (f", protected `exclude_columns={excl}`" if excl else "")
+            + (f", custom `token_map={dict(custom_toks)}`" if custom_toks else "")
+        )
+        u_rules = rules.get("unit_conversions") or {}
+        if u_rules:
+            for ucol, ucfg in list(u_rules.items())[:20]:
+                src_hint = ucfg.get("unit_column") and f"unit_column={ucfg['unit_column']}" or f"source={ucfg.get('source_unit') or 'inline/header'}"
+                extra = []
+                if ucfg.get("precision_digits") is not None:
+                    extra.append(f"prec={ucfg['precision_digits']}")
+                if ucfg.get("factor") is not None:
+                    extra.append(f"factor={ucfg['factor']}")
+                if ucfg.get("offset") is not None:
+                    extra.append(f"offset={ucfg['offset']}")
+                extra_s = f" ({', '.join(extra)})" if extra else ""
+                lines.append(f"- **Unit conversion `{ucol}`**: `{src_hint}` -> `{ucfg.get('target_unit')}`{extra_s}")
+        q_rules = rules.get("qc_rules") or {}
+        if q_rules:
+            for qcol, qcfg in list(q_rules.items())[:20]:
+                qbits = []
+                if qcfg.get("min") is not None or qcfg.get("max") is not None:
+                    qbits.append(f"bounds=[{qcfg.get('min')}, {qcfg.get('max')}]")
+                if qcfg.get("allow_zero") is False:
+                    qbits.append("allow_zero=false")
+                if qcfg.get("allowed_values") is not None:
+                    qbits.append(f"allowed={qcfg['allowed_values'][:8]}")
+                if qcfg.get("regex"):
+                    qbits.append(f"regex={qcfg['regex']!r}")
+                if qcfg.get("distribution_method") and qcfg.get("distribution_method") != "none":
+                    qbits.append(f"dist={qcfg['distribution_method']}(thresh={qcfg.get('distribution_threshold')})")
+                qbits.append(f"action={qcfg.get('action', 'flag_only')}")
+                reason_s = f" — rationale: {qcfg['reason']}" if qcfg.get("reason") else ""
+                lines.append(f"- **QC rule `{qcol}`**: {', '.join(qbits)}{reason_s}")
+        d_cfg = rules.get("duplicate_policy") or {}
+        if d_cfg or rules.get("primary_keys"):
+            kcols = d_cfg.get("key_columns") or rules.get("primary_keys") or []
+            lines.append(
+                f"- **Deduplication policy**: keys=`{kcols}`, action=`{d_cfg.get('action', 'deduplicate')}`, "
+                f"tie_breaker=`{d_cfg.get('tie_breaker', 'keep_most_complete')}`, "
+                f"on_conflict=`{d_cfg.get('on_conflict', 'apply_tie_breaker')}`"
+            )
+    else:
+        lines.append("- Cleaning executed via standalone/hybrid workflow; metrics above are independently recomputed verbatim from the final output CSV.")
+
+    lines.extend(["", "## 5. Duplicate & Near-Duplicate Groups", ""])
     if not dup_groups:
         lines.append("- No duplicate or near-duplicate groups recorded.")
     else:
@@ -359,7 +509,7 @@ def main() -> int:
         if len(dup_groups) > MAX_DUPS_IN_MD:
             lines.append(f"- ...and {len(dup_groups) - MAX_DUPS_IN_MD} more duplicate groups (see `duplicate_groups.json`).")
 
-    lines.extend(["", "## 5. Advisories & Exceptions", ""])
+    lines.extend(["", "## 6. Advisories, Exceptions & Uncleaned/Ambiguous Edge Cases", ""])
     if not advisories:
         lines.append("- None. Output table counts match report metrics with zero unflagged issues.")
     else:
@@ -382,13 +532,18 @@ def main() -> int:
         "row_count_consistent": row_consistent,
         "header_consistent": header_consistent,
         "imputation_policy": "forbidden_verified_none",
+        "source_sha256": source_sha256,
         "output_csv": str(out_csv),
+        "output_csv_sha256": output_csv_sha256,
         "headers": headers,
         "columns": recomputed_cols,
         "advisories": advisories,
         "report_path": str(report_path),
     }
     atomic_write_json(work_dir / f"{prefix}audit_report.json", audit)
+    if missing_csv_err:
+        print(f"ERROR: cleaned CSV not found: {out_csv}", file=sys.stderr)
+        return 1
     print(
         f"Verified {out_csv.name}: rows={total_rows}, consistent={audit['row_count_consistent']}, "
         f"errors={len(hard_errors)}, advisories={len(advisories)}"

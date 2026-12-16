@@ -38,7 +38,7 @@ python3 -B "$SKILL_DIR/scripts/inspect_inputs.py" \
   --input-dir /input --work-dir /app/work
 ```
 *(Optional: `--case <path>`, `--task <path>`.)* Read `/app/work/case_profile.json`, `/input/task.md`, and any dictionary, QC rule, or workorder files (read full files directly if `truncated: true`):
-- Confirm `case_id`, `output_root`, and every required field/filename in `output_contract`.
+- Confirm `case_id`, `output_root`, every required field/filename in `output_contract`, and exact workorder specs for target column names/order (`output_column_order`), rounding precision, and missing-value encoding.
 - Review detected encodings (`utf-8-sig`, `gb18030`, `cp1252`, `utf-16`), mojibake markers, delimiters, preamble banners, possible units rows, multi-sheet Excel `sheet_names`, ragged source lines, exact duplicates, and any `unreadable_files`.
 - Check `ambiguous_domain_tokens` (`Na` for Sodium, `None` for control group, `-999`) against the data dictionary before blanking any token.
 
@@ -49,7 +49,7 @@ Write `/app/work/rules.json` grounded in the case dictionary, unit/QC rules, and
 - **Missingness (`missing_semantics`)**: `token_map` / per-column `column_token_map` (`unmeasured` | `below_lod` | `above_uloq` | `not_applicable` | `missing_entry` | `invalid_token`), `exclude_columns` (protect `Na`, `None`, `ND` in domain columns), `preserve_zero_literal: true`.
 - **Unit Conversions (`unit_conversions`)**: Per column set `target_unit`, `precision_digits`, and `source_unit` / `unit_column` / `factor` / `inline_unit_factors`.
   - **Unit Precedence**: `inline unit > unit_column > source_unit > units_row`. Always set `source_unit` when a column contains unitless or literal `0` cells so fallback resolution succeeds cleanly. Case-sensitive built-ins distinguish `M`/`mM`/`μM`/`nM` vs `m`/`mm`/`μm`/`nm`, `MPa` vs `mPa`, `MA` vs `mA`, `MV` vs `mV`, `mS` vs `ms`, plus affine `°C`/`K`/`°F`.
-- **Format, QC & Deduplication**: `format_rules` (`date_columns`, `target_date_format`, `fix_mojibake`), `qc_rules` (`min`, `max`, `allow_zero`, default `action: "flag_only"`), and `duplicate_policy` (`key_columns`, `normalize`, `action`, `tie_breaker`).
+- **Format, QC & Deduplication**: `format_rules` (`date_columns`, `target_date_format`, `fix_mojibake`), `qc_rules` (`min`, `max`, `allow_zero`, default `action: "flag_only"`, plus a concise dictionary/workorder `reason` that flows into `data_quality_report.md`), and `duplicate_policy` (`key_columns`, `normalize`, `action`, `tie_breaker`).
 
 ### Step 3: Run Deterministic Cleaning (or Hybrid Python Step)
 ```bash
@@ -61,7 +61,7 @@ python3 -B "$SKILL_DIR/scripts/apply_cleaning.py" \
 Produces primary CSV (`output_path`), `/app/output/cleaned_table_with_flags.csv`, `/app/output/cleaning_mapping_tables.json`, `/app/output/cleaning_rules_applied.json`, `/app/work/cell_audit.jsonl`, `/app/work/duplicate_groups.json`, and `/app/work/cleaning_summary.json`.
 
 - **Multi-table workorders**: Give every table a **distinct `output_path`** in its `rules.json` (never share the default `cleaned_table.csv`). Either leave the primary table untagged and pass `--tag <t2>` for secondary tables, OR tag every table (`--tag <t1>`, `--tag <t2>`) and pass `--tag <t1> --extra-tag <t2>` to `emit_result.py`.
-- **Hybrid / Non-DSL Escape Hatch**: If a workorder requires transforms outside `rules.json` (e.g., cross-table primary-key joins, splitting `"mean ± SD"` columns, categorical value recoding, or cross-column logical QC), execute a clean, logged Python script reading from `/app/work/snapshots/` (or post-processing Step 3's CSV) into `/app/output/<target>.csv`, then audit and emit directly with `--cleaned-csv` in Step 4.
+- **Hybrid / Non-DSL Escape Hatch**: If a workorder requires transforms outside `rules.json` (e.g., cross-table primary-key joins, splitting `"mean ± SD"` columns, categorical recoding, or cross-column logical QC), save a clean reproducible Python script (under `/app/output/` if requested by the workorder, else `/app/work/`) reading from `/app/work/snapshots/` (or post-processing Step 3's CSV) into `/app/output/<target>.csv`, then audit and emit directly with `--cleaned-csv` in Step 4.
 
 ### Step 4: Verify Consistency, Emit Report & Satisfy `output_contract`
 ```bash
@@ -73,8 +73,8 @@ python3 -B "$SKILL_DIR/scripts/emit_result.py" \
 - **Multi-table / Hybrid flags**:
   - All tables tagged: pass `--tag <t1>` to `verify_and_report.py` and `--tag <t1> --extra-tag <t2>` to `emit_result.py`.
   - Hybrid / custom-script CSV: pass `--cleaned-csv /app/output/<target>.csv` to both `verify_and_report.py` and `emit_result.py` (optional: `--report-out <path>`, `--strict` for tests).
-- `verify_and_report.py` reads the final CSV verbatim (preserving blank rows and exact symbols in headers), recomputes all column metrics, and writes `/app/output/data_quality_report.md` + `/app/work/audit_report.json`.
-- `emit_result.py` writes `/app/output/reproducibility_log.md`, auto-maps `/input/case.json` `output_contract` path fields, emits `/app/output/result.json`, and writes `/app/work/contract_audit.json`.
+- `verify_and_report.py` reads the final CSV verbatim (preserving blank rows and exact symbols in headers), recomputes all numeric + categorical metrics, and embeds input/output SHA-256 checksums, storage/encoding faults, applied rules/rationales, before/after deltas, and duplicate conflicts into `/app/output/data_quality_report.md` + `/app/work/audit_report.json` (never hand-edit verified counts).
+- `emit_result.py` writes `/app/output/reproducibility_log.md` (with Python/package versions and input/output SHA-256 hashes), auto-maps `/input/case.json` `output_contract` path fields, emits `/app/output/result.json`, and writes `/app/work/contract_audit.json`.
 - **Verify all `output_contract` fields directly against `/input/case.json`**: For custom non-path or unmapped fields, pass `--contract-map field=value` or `--extra-json /app/work/extra.json`. Both audits are **advisory** (exit 0); resolve any reported `errors` until `"passed": true`.
 
 ---

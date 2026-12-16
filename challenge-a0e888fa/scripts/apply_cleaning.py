@@ -523,6 +523,7 @@ def main() -> int:
         cell_flag_map: Dict[str, List[str]] = {}
         row_missing_sem: Dict[str, str] = {}
         row_unit_conv_cols: set[str] = set()
+        row_fmt_norm_cols: set[str] = set()
         row_zero_cols: set[str] = set()
         row_qc_flags_by_col: Dict[str, List[str]] = {}
         row_numeric_vals: Dict[str, Decimal] = {}
@@ -545,6 +546,7 @@ def main() -> int:
                 if did_repair:
                     work_val = repaired
                     col_stats[col]["format_normalizations"] += 1
+                    row_fmt_norm_cols.add(col)
                     audit_events.append({
                         "source_row": r_idx,
                         "column": col,
@@ -561,6 +563,7 @@ def main() -> int:
 
             if norm_val != work_val:
                 col_stats[col]["format_normalizations"] += 1
+                row_fmt_norm_cols.add(col)
                 audit_events.append({
                     "source_row": r_idx,
                     "column": col,
@@ -675,6 +678,7 @@ def main() -> int:
                 if iso_d is not None:
                     if iso_d != norm_val:
                         col_stats[col]["format_normalizations"] += 1
+                        row_fmt_norm_cols.add(col)
                         audit_events.append({
                             "source_row": r_idx,
                             "column": col,
@@ -749,6 +753,7 @@ def main() -> int:
                         out_val = format_decimal(dec, raw_decimals)
                         if out_val != norm_val:
                             col_stats[col]["format_normalizations"] += 1
+                            row_fmt_norm_cols.add(col)
                             audit_events.append({
                                 "source_row": r_idx,
                                 "column": col,
@@ -903,6 +908,7 @@ def main() -> int:
             "cell_flags": cell_flag_map,
             "missing_sem": row_missing_sem,
             "unit_conv_cols": row_unit_conv_cols,
+            "fmt_norm_cols": row_fmt_norm_cols,
             "zero_cols": row_zero_cols,
             "qc_flags_by_col": row_qc_flags_by_col,
             "numeric_vals": row_numeric_vals,
@@ -1022,6 +1028,8 @@ def main() -> int:
                 post_col_stats[h]["missing_counts"][sem] = post_col_stats[h]["missing_counts"].get(sem, 0) + 1
             if h in item["unit_conv_cols"]:
                 post_col_stats[h]["unit_conversions"] += 1
+            if h in item["fmt_norm_cols"]:
+                post_col_stats[h]["format_normalizations"] += 1
             if h in item["zero_cols"]:
                 post_col_stats[h]["literal_zeros"] += 1
             for qf in item["qc_flags_by_col"].get(h, []):
@@ -1091,6 +1099,11 @@ def main() -> int:
     atomic_write_json(out_dir / f"{prefix}cleaning_mapping_tables.json", mapping_tables)
     atomic_write_json(out_dir / f"{prefix}cleaning_rules_applied.json", rules)
 
+    action_counts: Dict[str, int] = {}
+    for ev in audit_events:
+        act = str(ev.get("action") or "unknown")
+        action_counts[act] = action_counts.get(act, 0) + 1
+
     summary = {
         "case_id": rules.get("case_id"),
         "tag": args.tag.strip(),
@@ -1103,6 +1116,7 @@ def main() -> int:
         "dropped_duplicate_rows": len(dropped_source_rows),
         "duplicate_group_count": len(duplicate_groups),
         "cell_audit_events": len(audit_events),
+        "action_counts": action_counts,
         "headers": primary_headers,
         "base_headers": out_headers,
         "emit_flag_columns": emit_flag_columns,

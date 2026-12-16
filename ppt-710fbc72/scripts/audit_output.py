@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Step 5b: Non-blocking (advisory) XML, visual PNG, contrast, placeholder, and contract auditor."""
+"""Step 4b / Advisory Audit: Non-blocking XML, visual PNG, contrast, placeholder, and contract auditor."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ FORBIDDEN_TOKEN_RE = re.compile(
     r"(?:\b(?:TODO|TBD|FIXME|XXX)\b|(?:\[|<)\s*placeholder\s*(?:\]|>)|^\s*placeholder\s*$|\bplaceholder\s+(?:text|figure|image|title|content)\b|\blorem\s+ipsum\b|\[insert\s+[^\]]+\]|click\s+to\s+add|单击此处添加|点击添加)",
     re.I,
 )
-FIG_REF_RE = re.compile(r"(?:\b(?:Fig(?:ure)?|Table)\.?\s*[S]?\d+|(?:图|表)\s*[S]?\d+)", re.I)
+FIG_REF_RE = re.compile(r"(?:(?<![A-Za-z0-9_])(?:Fig(?:ure)?|Table)\.?\s*[S]?\d+|(?:图|表)\s*[S]?\d+)", re.I)
 NS = {
     "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
     "p": "http://schemas.openxmlformats.org/presentationml/2006/main",
