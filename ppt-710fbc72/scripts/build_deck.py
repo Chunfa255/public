@@ -181,6 +181,7 @@ def clear_existing_slides(prs: Presentation) -> int:
     """Safely remove sample slides and clean dangling section/custom-show XML refs while keeping masters/layouts/themes."""
     sld_id_lst = prs.slides._sldIdLst
     removed_ids: set[str] = set()
+    removed_rel_ids: set[str] = set()
     removed = 0
     for sld_id in list(sld_id_lst):
         sid = sld_id.get("id")
@@ -188,15 +189,12 @@ def clear_existing_slides(prs: Presentation) -> int:
             removed_ids.add(str(sid))
         r_id = sld_id.get(qn("r:id"))
         if r_id:
-            try:
-                prs.part.drop_rel(r_id)
-            except Exception:
-                pass
+            removed_rel_ids.add(r_id)
         sld_id_lst.remove(sld_id)
         removed += 1
 
     # Prune dangling sldId references inside <p:custShowLst> or <p:extLst> (e.g., PowerPoint sectionLst)
-    if removed_ids:
+    if removed_ids or removed_rel_ids:
         pres_el = prs._element
         for el in list(pres_el.iter()):
             tag_local = el.tag.split("}")[-1] if isinstance(el.tag, str) else ""
@@ -207,8 +205,11 @@ def clear_existing_slides(prs: Presentation) -> int:
                         parent.remove(el)
             elif tag_local == "sld" and el.getparent() is not None:
                 p_local = el.getparent().tag.split("}")[-1] if isinstance(el.getparent().tag, str) else ""
-                if p_local == "sldLst" and el.get(qn("r:id")):
+                if p_local == "sldLst" and el.get(qn("r:id")) in removed_rel_ids:
                     el.getparent().remove(el)
+    # python-pptx retains relationships while multiple XML references remain.
+    for r_id in sorted(removed_rel_ids):
+        prs.part.drop_rel(r_id)
     return removed
 
 
