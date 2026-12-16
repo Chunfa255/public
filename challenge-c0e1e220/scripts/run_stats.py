@@ -2089,6 +2089,15 @@ def main() -> int:
         base_inf = [r for r in results if r.get("type") != "describe"]
         comps = []
         for br, vr in zip(base_inf, v_results):
+            comparison_reason = None
+            if br.get("type") == "compare_groups":
+                if set(br.get("descriptives", {})) != set(vr.get("descriptives", {})):
+                    comparison_reason = "group_levels_changed"
+            elif br.get("type") == "paired_compare":
+                ba = br.get("id_alignment") or {}
+                va = vr.get("id_alignment") or {}
+                if (ba.get("level_a"), ba.get("level_b")) != (va.get("level_a"), va.get("level_b")):
+                    comparison_reason = "paired_levels_changed"
             b_items = extract_sensitivity_metrics(br)
             v_items = extract_sensitivity_metrics(vr)
             for bi, vi in zip(b_items, v_items):
@@ -2097,7 +2106,9 @@ def main() -> int:
                 # Compare apples-to-apples using primary's matched estimator on the variant dataset
                 eff_name = bi["effect_name"]
                 ve_matched = _extract_effect_by_name(vi.get("obj") or {}, eff_name)
-                sig_same = None if (bp is None or vp is None) else bool((bp < 0.05) == (vp < 0.05))
+                if comparison_reason:
+                    ve_matched = None
+                sig_same = None if (comparison_reason or bp is None or vp is None) else bool((bp < 0.05) == (vp < 0.05))
                 dir_same = None
                 rel_chg = None
                 if be is not None and ve_matched is not None:
@@ -2107,6 +2118,11 @@ def main() -> int:
                 comps.append(
                     {
                         "analysis": bi["label"],
+                        "comparison_status": (
+                            "not_comparable" if comparison_reason
+                            else ("unavailable" if bp is None or vp is None else "comparable")
+                        ),
+                        "comparison_reason": comparison_reason,
                         "primary_p": bp,
                         "variant_p": vp,
                         "significance_consistent_at_0_05": sig_same,
